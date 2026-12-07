@@ -295,6 +295,9 @@ export default function Dashboard() {
           </div>
           <nav className="servers-nav" aria-label="Dashboard navigation">
             <Link href="/support">Support</Link>
+            <Link href="/support/bugs">Bug reports</Link>
+            <Link href="/support/premium">Premium support</Link>
+            <a href="https://discord.gg/tSmbepQSc3" target="_blank" rel="noopener noreferrer">Discord ↗</a>
             <Link href="/workspace">Academy &amp; staff workspace</Link>
             <Link href="/billing">Billing</Link>
             <Link href="/appeals">Appeals &amp; notifications</Link>

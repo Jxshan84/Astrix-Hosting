@@ -127,9 +127,9 @@ export default function RegisterPage() {
           />
           <span>
             I agree to the{" "}
-            <Link href="/terms" style={{color:"#9be7ad"}}>Terms of Service</Link>
+            <Link href="/terms" style={{color:"#C084FC"}}>Terms of Service</Link>
             {" "}and{" "}
-            <Link href="/privacy" style={{color:"#9be7ad"}}>Privacy Policy</Link>.
+            <Link href="/privacy" style={{color:"#C084FC"}}>Privacy Policy</Link>.
           </span>
         </label>
 

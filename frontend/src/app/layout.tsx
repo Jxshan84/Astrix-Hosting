@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import "./obsidian.css";
 
 export const metadata: Metadata = {
   title: "Astrix Hosting | Where Your Bots Come Alive.",

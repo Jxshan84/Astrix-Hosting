@@ -2,6 +2,8 @@ import LiveStatus from "./LiveStatus";
 import Link from "next/link";
 import Image from "next/image";
 import WelcomeRibbon from "./WelcomeRibbon";
+import SupportContacts from "./support/contacts";
+import ObsidianOrbit from "./ObsidianOrbit";
 
 export default function Home() {
   const features = [
@@ -9,8 +11,8 @@ export default function Home() {
     ["🖥️", "Live Console", "Monitor and control your running server in real time."],
     ["📁", "File Manager", "Manage, edit, upload and download your server files."],
     ["📊", "Live Monitoring", "View CPU, RAM, storage and server status."],
-    ["💾", "Backups", "Keep server data protected with backup support."],
-    ["🛡️", "Server Protection", "Isolated hosting with resource and abuse protection."],
+    ["💾", "Data controls", "Review server files and manage application data."],
+    ["🛡️", "Server Protection", "Resource limits and owner-managed security controls."],
     ["🔄", "Restart Controls", "Start, stop and restart your servers whenever needed."],
     ["🎮", "Multiple Runtimes", "Node.js, Python, Bun, Java, Lavalink and more."]
   ];
@@ -39,35 +41,36 @@ export default function Home() {
       name: "Starter",
       price: "₹49",
       description: "For small bots and projects.",
-      items: ["2 Servers", "1 GB RAM", "Better CPU", "Console + Files", "Backups"]
+      items: ["2 Servers", "1 GB RAM", "Better CPU", "Console + Files", "File manager"]
     },
     {
       name: "Pro",
       price: "₹149",
       description: "For serious projects and communities.",
-      items: ["5 Servers", "4 GB RAM", "Priority Resources", "Backups", "Priority Support"]
+      items: ["5 Servers", "4 GB RAM", "Priority Resources", "File manager", "Priority Support"]
     },
     {
       name: "Premium",
       price: "₹299",
       description: "Maximum hosting features.",
-      items: ["10 Servers", "8 GB RAM", "High Resources", "Advanced Features", "24/7 Priority Support"]
+      items: ["10 Servers", "8 GB RAM", "High Resources", "Advanced Features", "Priority support queue"]
     }
   ];
 
   return (
     <main className="home-page">
-      <div className="wildlife-scene" aria-hidden="true" />
+      <div className="obsidian-starfield" aria-hidden="true" />
 
       <nav className="home-nav">
-        <Link href="/" className="brand">🌿 ASTRIX HOSTING</Link>
+        <Link href="/" className="brand">✦ ASTRIX <span>OBSIDIAN</span></Link>
 
         <div className="nav-links">
           <a href="#status">Status</a>
           <a href="#features">Features</a>
           <a href="#servers">Servers</a>
           <a href="#plans">Plans</a>
-          <a href="#support">Support</a>
+          <a href="/support">Support</a>
+          <a href="https://discord.gg/tSmbepQSc3" target="_blank" rel="noopener noreferrer">Discord ↗</a>
           <a href="/login">Login</a>
         </div>
       </nav>
@@ -75,22 +78,15 @@ export default function Home() {
       {process.env.VERCEL_ENV === "preview" && <p className="astrix-preview-note">Development preview — production services are not connected.</p>}
       <WelcomeRibbon />
 
-      <section className="hero-section">
-        <div className="hero-badge">✦ NEXT-GENERATION BOT HOSTING</div>
-
-        <div className="astrix-orbit" aria-hidden="true"><i/><i/><i/><b>✦</b></div>
-        <h1>Where Your Bots <span>Come Alive.</span></h1>
-
-        <p>
-          Fast, reliable and powerful hosting for your Discord bots,
-          applications and servers. Deploy your server and let Astrix
-          handle the rest.
-        </p>
-
-        <div className="hero-actions">
-          <a href="/login" className="primary-button">Start Hosting →</a>
-          <a href="#plans" className="secondary-button">View Plans</a>
+      <section className="hero-section obsidian-hero">
+        <div className="obsidian-hero-copy">
+          <div className="hero-badge">✦ ASTRIX OBSIDIAN / BOT HOSTING</div>
+          <h1>Where Your Bots <span>Come Alive.</span></h1>
+          <p>Build, manage and monitor your applications from one developer workspace. Explore server controls, resource visibility and support built for your community.</p>
+          <div className="hero-actions"><Link href="/login" className="primary-button">Start hosting →</Link><a href="#plans" className="secondary-button">Explore plans</a></div>
+          <div className="obsidian-hero-tags"><span>Server management</span><span>Developer workspace</span><span>Private support</span></div>
         </div>
+        <ObsidianOrbit/>
       </section>
 
 
@@ -288,51 +284,23 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="support-actions">
-            <a
-              href="https://discord.gg/3B5PF9SC8j"
-              target="_blank"
-              rel="noreferrer"
-              className="primary-button"
-            >
-              Support Discord
-            </a>
-
-            <a href="mailto:sasukeuchicha46535@gmail.com" className="secondary-button">
-              Contact Support
-            </a>
-          </div>
+          <SupportContacts/>
         </div>
 
         <div className="support-grid">
           <a
-            href="https://discord.gg/3B5PF9SC8j"
-            target="_blank"
-            rel="noreferrer"
-            className="support-mini-card"
-          >
-            <strong>💬 Support Tickets</strong>
-            <span>Open a support request through Discord.</span>
+            href="/support" className="support-mini-card"><strong>💬 Support Tickets</strong>
+            <span>Create and track an internal website ticket.</span>
           </a>
 
           <a
-            href="https://discord.gg/3B5PF9SC8j"
-            target="_blank"
-            rel="noreferrer"
-            className="support-mini-card"
-          >
-            <strong>🐛 Bug Reports</strong>
-            <span>Report bugs and technical problems.</span>
+            href="/support/bugs" className="support-mini-card"><strong>🐛 Bug Reports</strong>
+            <span>Submit screenshots and follow investigation updates.</span>
           </a>
 
           <a
-            href="https://discord.gg/3B5PF9SC8j"
-            target="_blank"
-            rel="noreferrer"
-            className="support-mini-card"
-          >
-            <strong>⭐ Premium Support</strong>
-            <span>Priority assistance for premium users.</span>
+            href="/support/premium" className="support-mini-card"><strong>⭐ Premium Support</strong>
+            <span>Verified Premium members enter the dedicated priority queue.</span>
           </a>
         </div>
       </section>
@@ -349,11 +317,11 @@ export default function Home() {
           <strong>ASTRIX HOSTING</strong>
           <p>Owner: Jashan Deep Singh</p>
           <p>Discord: jxshan84</p>
-          <p>Email: sasukeuchicha46535@gmail.com</p>
+          <p><a href="mailto:sasukeuchicha46535@gmail.com">sasukeuchicha46535@gmail.com</a></p>
         </div>
 
         <div className="footer-links">
-          <a href="https://discord.gg/3B5PF9SC8j" target="_blank" rel="noreferrer">
+          <a href="https://discord.gg/tSmbepQSc3" target="_blank" rel="noreferrer">
             Support Discord
           </a>
           <a href="/privacy">Privacy Policy</a>

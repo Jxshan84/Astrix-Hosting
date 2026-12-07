@@ -100,6 +100,7 @@ export default function WorkspacePage() {
   }
   return <main className="astrix-workspace">
     <Link href="/dashboard">← Dashboard</Link>
+    {workspace?.staff && <Link className="obsidian-button secondary" href="/support/dashboard">Support operations</Link>}
     <h1>Astrix Academy</h1><p>Where Your Bots Come Alive.</p>
     {error && <p role="alert">{error} <Link href="/login">Sign in</Link></p>}
     {!workspace && !error && <p>Loading workspace…</p>}
