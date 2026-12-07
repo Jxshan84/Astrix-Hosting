@@ -2094,3 +2094,18 @@ textarea:focus {
 @keyframes astrix-orbit { from { transform: rotateZ(0deg) rotateX(65deg); } to { transform: rotateZ(360deg) rotateX(65deg); } }
 .astrix-status-unknown { width: 10px; height: 10px; border-radius: 50%; background: #a2a2aa; flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) { .astrix-orbit i { animation: none; transform: rotateX(60deg) rotateZ(30deg); } }
+
+.astrix-workspace { max-width: 920px; width: 100%; margin: 0 auto; padding: 36px 20px; color: #e9e7ff; }
+.astrix-workspace h1 { font-size: clamp(32px,5vw,56px); font-weight: 800; }
+.astrix-workspace-card { border: 1px solid #8b7cff50; border-radius: 20px; background: linear-gradient(140deg,#17172c,#111421); padding: 24px; margin: 20px 0; }
+.astrix-workspace-card h2 { font-size: 24px; font-weight: 700; }
+.astrix-workspace-card article { padding: 16px 0; border-bottom: 1px solid #ffffff16; }
+.astrix-workspace-card h3 { font-weight: 700; }
+.astrix-workspace-card button { margin-top: 10px; padding: 10px 16px; border: 1px solid #9b8aff; border-radius: 10px; background: #373063; color: white; }
+.astrix-workspace-card button:disabled { opacity: .55; }
+.astrix-badges { display: flex; gap: 8px; flex-wrap: wrap; }
+.astrix-badges span { padding: 6px 12px; border: 1px solid #9b8aff; border-radius: 99px; animation: astrix-badge-in .4s ease-out; }
+@keyframes astrix-badge-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+.astrix-chat { max-height: 380px; overflow: auto; overflow-wrap: anywhere; }
+.astrix-workspace-card textarea { display: block; width: 100%; padding: 10px; border: 1px solid #9b8aff; border-radius: 8px; background: #121325; color: white; }
+@media (prefers-reduced-motion: reduce) { .astrix-badges span { animation: none; } }

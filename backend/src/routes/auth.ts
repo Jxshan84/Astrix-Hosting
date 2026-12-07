@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { signSession, verifySession } from "../services/session.js";
 import crypto from "node:crypto";
 import { db } from "../db/database.js";
-import { frontendRedirect, frontendUrl } from "../config.js";
+import { frontendRedirect, frontendUrl, jwtSecret } from "../config.js";
 import { isOwner, userPermissions } from "../middleware/auth.js";
 import { recordAudit } from "../services/audit.js";
 
@@ -15,6 +15,7 @@ type UserRecord = {
   username: string;
   password_hash: string;
   discord_id: string | null;
+  google_id?: string | null;
   plan: string;
   role: string;
   created_at: string;
@@ -520,6 +521,9 @@ router.get("/google/callback", async (req, res) => {
         .get(String(googleUser.email).toLowerCase()) as UserRecord | undefined;
 
       if (user) {
+        if (user.google_id && user.google_id !== String(googleUser.sub)) {
+          return res.redirect(frontendRedirect("/login?error=google_account_conflict"));
+        }
         db.prepare(
           "UPDATE users SET google_id = ?, updated_at = ? WHERE id = ?"
         ).run(

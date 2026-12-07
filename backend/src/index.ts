@@ -19,6 +19,7 @@ import appealsRouter from "./routes/appeals.js";
 import announcementsRouter from "./routes/announcements.js";
 import botRouter from "./routes/bot.js";
 import welcomeRouter from "./routes/welcome.js";
+import workspaceRouter from "./routes/workspace.js";
 import { attachConsole } from "./services/consoleService.js";
 import { startOverloadMonitor } from "./services/overloadService.js";
 import { db } from "./db/database.js";
@@ -143,6 +144,7 @@ app.use("/api/appeals", appealsRouter);
 app.use("/api/announcements", announcementsRouter);
 app.use("/api/bot", botRouter);
 app.use("/api/welcome", welcomeRouter);
+app.use("/api/workspace", workspaceRouter);
 
 app.use("/api", (_req, res) => {
   return res.status(404).json({ error: "API endpoint not found." });

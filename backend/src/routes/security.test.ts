@@ -16,6 +16,7 @@ import authRouter from "./auth.js";
 import premiumSyncRouter from "./premiumSync.js";
 import botRouter from "./bot.js";
 import welcomeRouter from "./welcome.js";
+import workspaceRouter from "./workspace.js";
 import { createServerRouter } from "./servers.js";
 import { requireAuth, requireUnrestrictedAccount } from "../middleware/auth.js";
 import * as dockerFiles from "../services/dockerFileService.js";
@@ -140,6 +141,7 @@ before(async () => {
   app.use("/api/premium", premiumSyncRouter);
   app.use("/api/bot", botRouter);
   app.use("/api/welcome", welcomeRouter);
+  app.use("/api/workspace", workspaceRouter);
   app.use("/api/servers", createServerRouter(testProvider));
   app.get("/restricted", requireAuth, requireUnrestrictedAccount, (_req, res) => {
     res.json({ allowed: true });
@@ -162,6 +164,18 @@ after(async () => {
     });
   }
   db.close();
+});
+
+test("workspace separates staff and member access, with persistent idempotent progress", async () => {
+  assert.equal((await request("/api/workspace/chat", 3)).response.status, 403);
+  assert.equal((await request("/api/workspace/lessons/staff-safety/complete", 3, { method: "POST" })).response.status, 404);
+  assert.equal((await request("/api/workspace/lessons/member-start/complete", 3, { method: "POST" })).response.status, 200);
+  assert.equal((await request("/api/workspace/lessons/member-start/complete", 3, { method: "POST" })).response.status, 200);
+  const progress = await request("/api/workspace", 3);
+  assert.equal(progress.data.xp, 25);
+  assert.equal((await request("/api/workspace/chat", 1, { method: "POST", body: { message: "Owner workspace check" } })).response.status, 201);
+  assert.equal((await request("/api/workspace/chat", 1)).response.status, 200);
+  assert.equal((await request("/api/workspace/chat", 3)).response.status, 403);
 });
 
 test("console JWTs cannot authenticate HTTP sessions", async () => {

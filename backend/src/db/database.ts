@@ -121,3 +121,19 @@ db.exec(`
 `);
 
   runMigrations(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workspace_progress (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      lesson_id TEXT NOT NULL,
+      completed_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, lesson_id)
+    );
+    CREATE TABLE IF NOT EXISTS staff_chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      message TEXT NOT NULL CHECK(length(message) BETWEEN 1 AND 1000),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_staff_chat_user ON staff_chat_messages(user_id, id);
+  `);
+

@@ -295,6 +295,7 @@ export default function Dashboard() {
           </div>
           <nav className="servers-nav" aria-label="Dashboard navigation">
             <Link href="/support">Support</Link>
+            <Link href="/workspace">Academy &amp; staff workspace</Link>
             <Link href="/appeals">Appeals &amp; notifications</Link>
             {isOwner && <Link href="/owner">Owner controls</Link>}
           </nav>
