@@ -3,6 +3,9 @@ import path from "node:path";
 import { runMigrations } from "./migrations.js";
 
 const configuredDatabasePath = process.env.DATABASE_PATH?.trim();
+if (process.env.NODE_ENV === "production" && (!configuredDatabasePath || configuredDatabasePath === ":memory:" || !path.isAbsolute(configuredDatabasePath))) {
+  throw new Error("Production DATABASE_PATH must be an explicit absolute file path on persistent storage.");
+}
 const databasePath = configuredDatabasePath === ":memory:"
   ? ":memory:"
   : configuredDatabasePath
@@ -11,6 +14,7 @@ const databasePath = configuredDatabasePath === ":memory:"
 
 export const db = new Database(databasePath);
 
+db.pragma("busy_timeout = 5000");
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 

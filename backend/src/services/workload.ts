@@ -72,14 +72,15 @@ export async function workloadLogs(id: string) {
 }
 export function startWorkloadMonitor() {
   let active = false;
+  let stopped = false;
   const timer = setInterval(async () => {
-    if (active || !isolatedRuntime()) return;
+    if (stopped || active || !isolatedRuntime()) return;
     active = true;
     try {
       const rows = db.prepare("SELECT server_id FROM workload_state WHERE desired_running=1").all() as {server_id:string}[];
-      for (const row of rows) { try { await withWorkloadLock(row.server_id, () => readWorkload(row.server_id, false)); } catch { /* retry next scan */ } }
-    } finally { active = false; }
+      for (const row of rows) { if (stopped) break; try { await withWorkloadLock(row.server_id, () => readWorkload(row.server_id, false)); } catch { /* retry next scan */ } }
+    } catch { /* retry next scan unless shutting down */ } finally { active = false; }
   }, 15000);
   timer.unref();
-  return () => clearInterval(timer);
+  return () => { stopped = true; clearInterval(timer); };
 }

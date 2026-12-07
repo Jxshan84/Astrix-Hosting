@@ -88,12 +88,20 @@ app.get("/health", (_req, res) => {
   });
 });
 
+let providerProbe: Promise<string> | undefined;
+let providerProbeUntil = 0;
+function cachedProviderStatus() {
+  if (!providerProbe || Date.now() >= providerProbeUntil) {
+    providerProbeUntil = Date.now() + 15000;
+    providerProbe = checkDockerConnection().then(() => "connected", () => "unavailable");
+  }
+  return providerProbe;
+}
 app.get("/api/status", async (_req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     db.prepare("SELECT 1").get();
-    let hosting = "unavailable";
-    try { await checkDockerConnection(); hosting = "connected"; } catch { /* provider unavailable */ }
+    const hosting = await cachedProviderStatus();
     return res.json({ api: "operational", database: "reachable", hosting });
   } catch {
     return res.status(503).json({ api: "degraded", database: "unavailable", hosting: "unknown" });
@@ -240,7 +248,11 @@ server.on("upgrade", (request, socket, head) => {
     }
 
     wss.handleUpgrade(request, socket, head, (ws) => {
-      attachConsole(ws, `astrix-${serverId}`);
+      attachConsole(ws, `astrix-${serverId}`, () => Boolean(
+        db.prepare("SELECT 1 FROM servers WHERE id = ? AND owner_user_id = ?").get(serverId, payload.userId)
+        && !db.prepare(`SELECT 1 FROM account_restrictions WHERE user_id = ? AND revoked_at IS NULL
+          AND (restriction_type = 'permanent' OR expires_at > ?) LIMIT 1`).get(payload.userId, new Date().toISOString())
+      ));
     });
   } catch {
     socket.destroy();

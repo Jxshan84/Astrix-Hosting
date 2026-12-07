@@ -187,6 +187,11 @@ test("workload monitoring does not reveal another user's server", async () => {
 });
 test("workspace separates staff and member access, with persistent idempotent progress", async () => {
   assert.equal((await request("/api/workspace/chat", 3)).response.status, 403);
+  assert.equal((await request("/api/workspace/chat/token",3)).response.status,403);
+  const ticket=await request("/api/workspace/chat/token",1);
+  assert.equal(ticket.response.status,200);
+  assert.equal((jwt.verify(String(ticket.data.token),secret) as {type:string}).type,"staff-chat");
+  assert.equal((await request("/api/auth/me",1,{headers:{Cookie:"astrix_session="+ticket.data.token}})).response.status,401);
   assert.equal((await request("/api/workspace/lessons/staff-safety/complete", 3, { method: "POST" })).response.status, 404);
   assert.equal((await request("/api/workspace/lessons/member-start/complete", 3, { method: "POST" })).response.status, 200);
   assert.equal((await request("/api/workspace/lessons/member-start/complete", 3, { method: "POST" })).response.status, 200);
