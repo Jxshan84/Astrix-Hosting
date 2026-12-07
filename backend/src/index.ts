@@ -21,6 +21,7 @@ import botRouter from "./routes/bot.js";
 import welcomeRouter from "./routes/welcome.js";
 import workspaceRouter from "./routes/workspace.js";
 import { attachConsole } from "./services/consoleService.js";
+import { attachStaffChat, canUseStaffChat } from "./services/staffChat.js";
 import { startOverloadMonitor } from "./services/overloadService.js";
 import { db } from "./db/database.js";
 import { checkDockerConnection } from "./services/dockerService.js";
@@ -176,12 +177,13 @@ server.on("upgrade", (request, socket, head) => {
 
   const match = url.pathname.match(/^\/ws\/console\/([^/]+)$/);
 
-  if (!match) {
+  const staffChat = url.pathname === "/ws/staff-chat";
+  if (!match && !staffChat) {
     socket.destroy();
     return;
   }
 
-  const serverId = match[1];
+  const serverId = match?.[1];
   const token = url.searchParams.get("token");
   const origin = request.headers.origin;
 
@@ -196,6 +198,15 @@ server.on("upgrade", (request, socket, head) => {
       userId?: number;
       serverId?: string;
     };
+
+    if (staffChat) {
+      if (payload.type !== "staff-chat" || !Number.isSafeInteger(payload.userId) || !payload.userId || !canUseStaffChat(payload.userId)) {
+        socket.destroy(); return;
+      }
+      const userId = payload.userId;
+      wss.handleUpgrade(request, socket, head, ws => attachStaffChat(ws, userId));
+      return;
+    }
 
     if (
       payload.type !== "console" ||
@@ -217,7 +228,7 @@ server.on("upgrade", (request, socket, head) => {
       LIMIT 1
     `).get(payload.userId, new Date().toISOString());
 
-    if (!ownedServer || activeRestriction) {
+    if (!ownedServer || activeRestriction || !serverId) {
       socket.destroy();
       return;
     }

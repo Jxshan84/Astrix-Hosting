@@ -1,4 +1,7 @@
 import { Router, type Response, type NextFunction } from "express";
+import jwt from "jsonwebtoken";
+import { jwtSecret } from "../config.js";
+import { broadcastStaffChat, canUseStaffChat } from "../services/staffChat.js";
 import { db } from "../db/database.js";
 import { requireAuth, requireUnrestrictedAccount, isOwner, userPermissions, type AuthRequest } from "../middleware/auth.js";
 
@@ -36,6 +39,10 @@ router.post("/lessons/:lessonId/complete", (req: AuthRequest, res) => {
   db.prepare("INSERT OR IGNORE INTO workspace_progress(user_id, lesson_id, completed_at) VALUES (?, ?, ?)").run(userId, lesson.id, new Date().toISOString());
   return res.json({ completed: true });
 });
+router.get("/chat/token", requireStaff, (req: AuthRequest, res) => {
+  if (!canUseStaffChat(req.userId!)) return res.status(403).json({ error: "Staff access required." });
+  return res.json({ token: jwt.sign({ type: "staff-chat", userId: req.userId }, jwtSecret, { algorithm: "HS256", expiresIn: "60s" }) });
+});
 router.get("/chat", requireStaff, (_req, res) => {
   const rows = db.prepare(`SELECT m.id, u.username, m.message, m.created_at
     FROM staff_chat_messages m JOIN users u ON u.id = m.user_id
@@ -53,6 +60,7 @@ router.post("/chat", requireStaff, (req: AuthRequest, res) => {
   });
   const result = send();
   if (!result) return res.status(429).json({ error: "Please wait before sending another message." });
+  broadcastStaffChat();
   return res.status(201).json({ id: Number(result.lastInsertRowid) });
 });
 export default router;

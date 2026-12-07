@@ -72,6 +72,7 @@ export default function Home() {
         </div>
       </nav>
 
+      {process.env.VERCEL_ENV === "preview" && <p className="astrix-preview-note">Development preview — production services are not connected.</p>}
       <WelcomeRibbon />
 
       <section className="hero-section">

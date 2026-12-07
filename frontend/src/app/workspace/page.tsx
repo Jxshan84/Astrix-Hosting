@@ -15,6 +15,7 @@ export default function WorkspacePage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState("");
   const [chatError, setChatError] = useState("");
+  const [live, setLive] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -27,6 +28,8 @@ export default function WorkspacePage() {
     if (!staff) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let socket: WebSocket | undefined;
+    let connecting = false;
     async function refresh() {
       try {
         const data = await api<{messages: Message[]}>("/api/workspace/chat");
@@ -34,10 +37,31 @@ export default function WorkspacePage() {
       } catch (e) {
         if (active) { setMessages([]); setChatError(e instanceof Error ? e.message : "Chat unavailable."); }
       }
-      if (active) timer = setTimeout(refresh, 3000);
     }
-    void refresh();
-    return () => { active = false; clearTimeout(timer); };
+    async function connect() {
+      const origin = process.env.NEXT_PUBLIC_BACKEND_URL;
+      if (!origin || connecting || (socket && socket.readyState < WebSocket.CLOSING)) return;
+      connecting = true;
+      try {
+        const data = await api<{token: string}>("/api/workspace/chat/token");
+        if (!active) return;
+        const url = new URL("/ws/staff-chat", origin);
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        url.searchParams.set("token", data.token);
+        socket = new WebSocket(url);
+        socket.onopen = () => { if (active) setLive(true); };
+        socket.onmessage = () => { if (active) void refresh(); };
+        socket.onclose = () => { if (active) setLive(false); };
+        socket.onerror = () => { socket?.close(); };
+      } catch { if (active) setLive(false); }
+      finally { connecting = false; }
+    }
+    async function tick() {
+      await refresh();
+      if (active) { void connect(); timer = setTimeout(tick, 10000); }
+    }
+    void tick();
+    return () => { active = false; clearTimeout(timer); socket?.close(); };
   }, [staff]);
   async function complete(id: string) {
     setBusy(true); setError("");
@@ -65,7 +89,7 @@ export default function WorkspacePage() {
     {workspace && <>
       <section className="astrix-workspace-card"><h2>{staff ? "Staff" : "Member"} profile</h2><p>Level {workspace.level} · {workspace.xp} XP</p><div className="astrix-badges">{workspace.badges.map(b => <span key={b}>{b}</span>)}</div></section>
       {(["member", "staff"] as const).filter(a => a === "member" || staff).map(a => <section className="astrix-workspace-card" key={a}><h2>{a === "member" ? "Member academy" : "Staff academy"}</h2>{workspace.lessons.filter(l => l.audience === a).map(l => <article key={l.id}><h3>{l.title}</h3><p>{l.content}</p><button disabled={busy || l.completed} onClick={() => void complete(l.id)}>{l.completed ? "Completed" : "Mark complete · +25 XP"}</button></article>)}</section>)}
-      {staff && <section className="astrix-workspace-card"><h2>Private staff chat</h2><p>Refreshes every 3 seconds. Visible only to owner-appointed staff.</p>{chatError && <p role="alert">{chatError}</p>}<div className="astrix-chat">{messages.map(m => <article key={m.id}><strong>{m.username}</strong><small> · {new Date(m.created_at).toLocaleString()}</small><p>{m.message}</p></article>)}{!messages.length && !chatError && <p>No messages yet.</p>}</div><form onSubmit={send}><label htmlFor="staff-message">Message</label><textarea id="staff-message" value={draft} maxLength={1000} onChange={e => setDraft(e.target.value)} required/><button disabled={busy || !draft.trim()}>Send</button></form></section>}
+      {staff && <section className="astrix-workspace-card"><h2>Private staff chat</h2><p>{live ? "Live connection active." : "Polling fallback every 10 seconds."} Visible only to owner-appointed staff.</p>{chatError && <p role="alert">{chatError}</p>}<div className="astrix-chat">{messages.map(m => <article key={m.id}><strong>{m.username}</strong><small> · {new Date(m.created_at).toLocaleString()}</small><p>{m.message}</p></article>)}{!messages.length && !chatError && <p>No messages yet.</p>}</div><form onSubmit={send}><label htmlFor="staff-message">Message</label><textarea id="staff-message" value={draft} maxLength={1000} onChange={e => setDraft(e.target.value)} required/><button disabled={busy || !draft.trim()}>Send</button></form></section>}
     </>}
   </main>;
 }
