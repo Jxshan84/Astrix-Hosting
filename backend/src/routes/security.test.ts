@@ -219,6 +219,7 @@ test("internal support protects private requests, staff notes, assignments and p
     const download=await fetch(baseUrl+path+"/attachments/"+file,{headers:{Cookie:session(3)}});
     assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),png);
     db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run();
+    assert.equal((db.prepare("SELECT assigned_user_id FROM tickets WHERE ticket_code=?").get(code) as {assigned_user_id:number|null}).assigned_user_id,null);
     assert.equal((await request("/api/tickets/staff/queue",2)).response.status,403);
     assert.equal((await request(path,2)).response.status,404);
     const invalidBug=await request("/api/tickets",3,{method:"POST",body:{...body,kind:"bug"}});
@@ -229,7 +230,13 @@ test("internal support protects private requests, staff notes, assignments and p
     assert.equal((await request("/api/tickets/"+bugCode+"/status",1,{method:"PATCH",body:{status:"resolved"}})).response.status,200);
     assert.ok(db.prepare("SELECT 1 FROM notifications WHERE user_id=3 AND title='Bug resolved'").get());
     db.prepare("UPDATE users SET plan='premium' WHERE id=4").run();
-    assert.equal((await request("/api/tickets",4,{method:"POST",body:{...body,kind:"premium"}})).response.status,201);
+    const premium=await request("/api/tickets",4,{method:"POST",body:{...body,kind:"premium"}});
+    assert.equal(premium.response.status,201);
+    const premiumPath="/api/tickets/"+(premium.data.ticket as {ticketCode:string}).ticketCode;
+    db.prepare("UPDATE users SET plan='free' WHERE id=4").run();
+    assert.equal((await request(premiumPath,4)).data.canParticipate,false);
+    assert.equal((await request(premiumPath+"/messages",4,{method:"POST",body:{message:"downgraded"}})).response.status,403);
+    assert.equal((await request(premiumPath,3)).response.status,404);
   }finally{
     db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run();
     db.prepare("UPDATE users SET plan='free' WHERE id=4").run();

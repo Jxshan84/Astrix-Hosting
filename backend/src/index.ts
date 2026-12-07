@@ -133,14 +133,14 @@ app.get("/api/support/info", (_req, res) => {
     owner: {
       name: process.env.OWNER_NAME,
       discord: process.env.OWNER_DISCORD,
-      email: process.env.OWNER_EMAIL,
-      supportDiscord: process.env.SUPPORT_DISCORD,
+      email: "sasukeuchicha46535@gmail.com",
+      supportDiscord: "https://discord.gg/tSmbepQSc3",
     },
     support: {
       workStart: process.env.SUPPORT_WORK_START,
       workEnd: process.env.SUPPORT_WORK_END,
       timezone: process.env.SUPPORT_TIMEZONE,
-      premium24x7: true,
+      premium24x7: false,
       prioritySupport: true,
     },
   });

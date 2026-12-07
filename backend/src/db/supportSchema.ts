@@ -8,6 +8,8 @@ export function migrateSupport(db: Database.Database) {
     add("affected_section","TEXT");
     add("reproduction_steps","TEXT");
     add("assigned_user_id","INTEGER REFERENCES users(id) ON DELETE SET NULL");
+    const notificationColumns=new Set((db.prepare("PRAGMA table_info(notifications)").all() as {name:string}[]).map(c=>c.name));
+    if(!notificationColumns.has("ticket_code"))db.exec("ALTER TABLE notifications ADD COLUMN ticket_code TEXT");
     db.exec(`
       CREATE TABLE IF NOT EXISTS ticket_attachments (
         id TEXT PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
@@ -34,6 +36,11 @@ export function migrateSupport(db: Database.Database) {
       CREATE INDEX IF NOT EXISTS idx_ticket_attachment_ticket ON ticket_attachments(ticket_id);
       CREATE INDEX IF NOT EXISTS idx_ticket_kind_status ON tickets(kind,status,updated_at);
       CREATE INDEX IF NOT EXISTS idx_ticket_owner ON tickets(user_id,updated_at);
+      CREATE INDEX IF NOT EXISTS idx_support_notification ON notifications(user_id,ticket_code);
+      CREATE TRIGGER IF NOT EXISTS clear_revoked_support_assignments AFTER DELETE ON staff_permissions
+        WHEN OLD.permission='support_review' BEGIN
+          UPDATE tickets SET assigned_user_id=NULL WHERE assigned_user_id=OLD.user_id;
+        END;
     `);
     db.exec("UPDATE tickets SET status='in-progress' WHERE status IN ('reviewing','working')");
   }).immediate();

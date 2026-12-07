@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import SupportUnread from "../support/SupportUnread";
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -294,7 +295,7 @@ export default function Dashboard() {
             <p>Monitor and manage your game servers from one place.</p>
           </div>
           <nav className="servers-nav" aria-label="Dashboard navigation">
-            <Link href="/support">Support</Link>
+            <SupportUnread/>
             <Link href="/support/bugs">Bug reports</Link>
             <Link href="/support/premium">Premium support</Link>
             <a href="https://discord.gg/tSmbepQSc3" target="_blank" rel="noopener noreferrer">Discord ↗</a>

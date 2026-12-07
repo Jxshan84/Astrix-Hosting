@@ -24,26 +24,33 @@ function limit(action:string,max:number){return(req:AuthRequest,res:Response,nex
 function lookup(req:AuthRequest,res:Response){
   const ticket=db.prepare("SELECT * FROM tickets WHERE ticket_code=?").get(String(req.params.code)) as Ticket|undefined;
   if(!ticket||(!staff(req.userId)&&ticket.user_id!==String(req.userId))){res.status(404).json({error:"Request not found."});return null;}
-  // Prior premium customers retain their own history and conversation; only active premium can create new priority requests.
+  // Prior premium customers retain read-only access to their own history.
   return ticket;
 }
+function mayParticipate(req:AuthRequest,t:Ticket){return staff(req.userId)||t.kind!=="premium"||req.userPlan==="premium";}
+function requireParticipation(req:AuthRequest,res:Response,t:Ticket){if(mayParticipate(req,t))return true;res.status(403).json({error:"Active Premium membership required to continue a priority request."});return false;}
 function event(t:Ticket,actor:number,kind:string,detail:string,privateNote=false){
   db.prepare("INSERT INTO ticket_events(ticket_id,actor_id,kind,detail,staff_only,created_at) VALUES (?,?,?,?,?,?)").run(t.id,actor,kind,detail,privateNote?1:0,new Date().toISOString());
   db.prepare("UPDATE tickets SET updated_at=? WHERE id=?").run(new Date().toISOString(),t.id);
   recordAudit("support."+kind,actor,Number(t.user_id),{ticketCode:t.ticket_code,kind:t.kind});
 }
 function notify(t:Ticket,title:string,message:string){
-  db.prepare("INSERT INTO notifications(user_id,title,message,created_at) VALUES (?,?,?,?)").run(Number(t.user_id),title,t.ticket_code+": "+message,new Date().toISOString());
+  db.prepare("INSERT INTO notifications(user_id,title,message,created_at,ticket_code) VALUES (?,?,?,?,?)").run(Number(t.user_id),title,t.ticket_code+": "+message,new Date().toISOString(),t.ticket_code);
 }
 function markRead(t:Ticket,id:number,canStaff:boolean){
   const max=(db.prepare("SELECT COALESCE(MAX(id),0) AS n FROM ticket_events WHERE ticket_id=? AND (staff_only=0 OR ?=1)").get(t.id,canStaff?1:0) as {n:number}).n;
   db.prepare("INSERT INTO ticket_reads VALUES (?,?,?) ON CONFLICT(ticket_id,user_id) DO UPDATE SET last_event=MAX(last_event,excluded.last_event)").run(t.id,id,max);
+  db.prepare("UPDATE notifications SET read_at=? WHERE user_id=? AND ticket_code=? AND read_at IS NULL").run(new Date().toISOString(),id,t.ticket_code);
 }
 const listSql=`SELECT t.id,t.ticket_code,t.user_name,t.plan,t.subject,t.category,t.kind,t.priority,t.status,t.assigned_user_id,t.created_at,t.updated_at,t.severity,
   (SELECT username FROM users WHERE id=t.assigned_user_id) AS assigned_name,
   (SELECT COUNT(*) FROM ticket_events e WHERE e.ticket_id=t.id AND e.actor_id!=? AND (e.staff_only=0 OR ?=1) AND e.id>COALESCE((SELECT last_event FROM ticket_reads WHERE ticket_id=t.id AND user_id=?),0)) AS unread
   FROM tickets t`;
 router.get("/capabilities",(req:AuthRequest,res)=>res.json({staff:staff(req.userId),owner:isOwner(req.userId),premium:req.userPlan==="premium"}));
+router.get("/unread",(req:AuthRequest,res)=>{
+  const result=db.prepare("SELECT COUNT(*) AS unread FROM ticket_events e JOIN tickets t ON t.id=e.ticket_id WHERE t.user_id=? AND e.staff_only=0 AND e.actor_id!=? AND e.id>COALESCE((SELECT last_event FROM ticket_reads WHERE ticket_id=t.id AND user_id=?),0)").get(String(req.userId),req.userId,req.userId);
+  return res.json(result);
+});
 router.get("/staff/queue",requireStaff,(req:AuthRequest,res)=>{
   const query=typeof req.query.q==="string"?req.query.q.trim().slice(0,100):"";
   const kind=String(req.query.kind||""),status=String(req.query.status||""),assignment=String(req.query.assignment||"");
@@ -86,11 +93,11 @@ router.get("/:code",(req:AuthRequest,res)=>{
   const messages=db.prepare("SELECT * FROM ticket_messages WHERE ticket_id=? ORDER BY id DESC LIMIT 500").all(t.id);
   const attachments=db.prepare("SELECT id,name,mime,size,created_at FROM ticket_attachments WHERE ticket_id=? ORDER BY created_at").all(t.id);
   const history=db.prepare("SELECT e.id,e.kind,e.detail,e.staff_only,e.created_at,u.username FROM ticket_events e JOIN users u ON u.id=e.actor_id WHERE e.ticket_id=? AND (e.staff_only=0 OR ?=1) ORDER BY e.id DESC LIMIT 200").all(t.id,canStaff?1:0);
-  return res.json({ticket,messages:messages.reverse(),attachments,history,staff:canStaff});
+  return res.json({ticket,messages:messages.reverse(),attachments,history,staff:canStaff,canParticipate:mayParticipate(req,t)});
 });
 router.post("/:code/read",limit("read",60),(req:AuthRequest,res)=>{const t=lookup(req,res);if(!t)return;markRead(t,req.userId!,staff(req.userId));res.json({read:true});});
 router.post("/:code/messages",limit("message",30),(req:AuthRequest,res)=>{
-  const t=lookup(req,res);if(!t)return;
+  const t=lookup(req,res);if(!t||!requireParticipation(req,res,t))return;
   if(["resolved","closed"].includes(t.status))return res.status(409).json({error:"Reopen this request before replying."});
   const message=boundedText(req.body?.message,10000);if(!message)return res.status(400).json({error:"Invalid message."});
   const user=db.prepare("SELECT username FROM users WHERE id=?").get(req.userId) as {username:string};
@@ -102,7 +109,7 @@ router.post("/:code/messages",limit("message",30),(req:AuthRequest,res)=>{
   }).immediate();return res.status(201).json({success:true});
 });
 router.patch("/:code/status",limit("status",30),(req:AuthRequest,res)=>{
-  const t=lookup(req,res);if(!t)return;
+  const t=lookup(req,res);if(!t||!requireParticipation(req,res,t))return;
   const status=req.body?.status;
   if(!statuses.includes(status))return res.status(400).json({error:"Invalid status."});
   if(!staff(req.userId)&&!(t.user_id===String(req.userId)&&status==="open"&&["resolved","closed"].includes(t.status)))return res.status(403).json({error:"Staff permission required."});
@@ -126,7 +133,7 @@ router.post("/:code/notes",requireStaff,limit("note",30),(req:AuthRequest,res)=>
   db.transaction(()=>event(t,req.userId!,"note",note,true)).immediate();return res.status(201).json({success:true});
 });
 router.post("/:code/attachments",limit("upload",10),raw({type:["image/png","image/jpeg","image/webp","application/pdf"],limit:maxAttachmentBytes}),(req:AuthRequest,res)=>{
-  const t=lookup(req,res);if(!t)return;
+  const t=lookup(req,res);if(!t||!requireParticipation(req,res,t))return;
   if(["resolved","closed"].includes(t.status))return res.status(409).json({error:"Reopen this request before uploading."});
   const name=safeFilename(req.header("x-file-name")),mime=req.header("content-type")?.split(";")[0]||"";
   if(!name||!Buffer.isBuffer(req.body)||!attachmentType(req.body,mime))return res.status(400).json({error:"Use PNG, JPEG, WebP or PDF up to 2 MB with a simple filename."});

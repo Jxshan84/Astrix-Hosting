@@ -17,7 +17,7 @@ router.get("/", (_req, res) => {
 router.get("/inbox", requireAuth, (req: AuthRequest, res) => {
   const notifications = db.prepare(`
     SELECT n.id, n.announcement_id, n.appeal_id, n.title, n.message,
-           n.created_at, n.read_at, a.link
+           n.created_at, n.read_at, COALESCE(a.link, CASE WHEN n.ticket_code IS NOT NULL THEN '/support/request/' || n.ticket_code END) AS link
     FROM notifications n
     LEFT JOIN announcements a ON a.id = n.announcement_id
     WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 100

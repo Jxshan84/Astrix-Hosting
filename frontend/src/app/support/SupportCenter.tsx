@@ -39,8 +39,9 @@ export default function SupportCenter({kind="standard",staffMode=false}:{kind?:K
   try{
    const result=await supportApi<{ticket:{ticketCode:string}}>("/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,subject:data.get("subject"),message:data.get("message"),category:data.get("category")||"technical",severity:data.get("severity"),affectedSection:data.get("affectedSection"),steps:data.get("steps")})});
    const code=result.ticket.ticketCode;setNotice("Created "+code);
-   for(const file of data.getAll("attachments")){if(file instanceof File&&file.size){try{await uploadSupportFile(code,file);}catch(err){setError("Request created, but an attachment failed: "+(err instanceof Error?err.message:"Upload failed"));break;}}}
-   form.reset();await load();
+   let uploadError="";
+   for(const file of data.getAll("attachments")){if(file instanceof File&&file.size){try{await uploadSupportFile(code,file);}catch(err){uploadError="Request created, but an attachment failed: "+(err instanceof Error?err.message:"Upload failed");break;}}}
+   form.reset();await load();if(uploadError)setNotice("Created "+code+". "+uploadError+" Open the request to retry the upload.");
   }catch(err){setError(err instanceof Error?err.message:"Creation failed.");}finally{setBusy(false);}
  }
  return <main className="obsidian-shell support-hub">
@@ -59,7 +60,7 @@ export default function SupportCenter({kind="standard",staffMode=false}:{kind?:K
    <label>Screenshots or attachments (PNG, JPEG, WebP, PDF; 2 MB each)<input name="attachments" type="file" multiple accept="image/png,image/jpeg,image/webp,application/pdf"/></label>
    <button className="obsidian-button" disabled={busy}>{busy?"Submitting…":"Submit request"}</button>
   </form></section>}
-  {cap&&!staffMode&&kind==="premium"&&!cap.premium&&<section className="obsidian-panel"><h2>Premium members only</h2><p>Active Premium membership is required for new priority requests. Existing requests remain accessible to their owner.</p><Link href="/billing">View billing</Link> · <Link href="/support">Standard support</Link></section>}
+  {cap&&!staffMode&&kind==="premium"&&!cap.premium&&<section className="obsidian-panel"><h2>Premium members only</h2><p>Active Premium membership is required for new priority requests. Existing requests remain available in read-only history.</p><Link href="/billing">View billing</Link> · <Link href="/support">Standard support</Link></section>}
   {cap&&(!staffMode||cap.staff)&&<section className="obsidian-panel"><div className="obsidian-heading"><h2>{staffMode?"Request queue":"Your request history"}</h2><button onClick={()=>void load()}>Refresh</button></div>
   {staffMode&&<div className="obsidian-form-grid"><label>Search<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ID, subject or user"/></label><label>Type<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All types</option>{Object.entries(kindTitles).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{statuses.map(x=><option key={x}>{x}</option>)}</select></label><label>Assignment<select value={assignment} onChange={e=>setAssignment(e.target.value)}><option value="">All</option><option value="mine">Assigned to me</option><option value="unassigned">Unassigned</option></select></label></div>}
   <div className="obsidian-request-list">{tickets.map(t=><Link className="obsidian-request" href={"/support/request/"+encodeURIComponent(t.ticket_code)} key={t.id}><div><span className="obsidian-kicker">{t.kind} · {t.category}</span><h3>{t.subject}</h3><small>{t.ticket_code}</small>{staffMode&&<p>{t.user_name} · {t.assigned_name??"Unassigned"}</p>}</div><div className="obsidian-request-meta"><span className="obsidian-pill">{t.status}</span>{t.priority==="priority"&&<span className="obsidian-pill premium">Priority</span>}{t.unread>0&&<span className="obsidian-pill">{t.unread} unread</span>}{t.severity&&<span>{t.severity} severity</span>}</div></Link>)}</div>
