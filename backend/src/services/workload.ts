@@ -29,7 +29,7 @@ export async function changeWorkloadCredential(id:string,value:string|null){
     const state=await inspectWorkload(id);
     if(state?.Running)throw Error("Stop the application first");
     // Remove the stopped container before replacing its credential, including its old logs.
-    if(state)await removeWorkload(id);
+    if(state){await readWorkload(id,false);await removeWorkload(id);}
     if(value===null)deleteCredential(id);else storeCredential(id,value);
   });
 }

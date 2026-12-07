@@ -57,3 +57,44 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npm test
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci && npm run build
+        working-directory: backend
+      - run: npm ci
+        working-directory: frontend
+      - name: Install browser test runtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/astrix-browser" --no-save --package-lock=false playwright@1.58.2
+          "$RUNNER_TEMP/astrix-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run isolated frontend/backend browser integration
+        env:
+          JWT_SECRET: ci-only-fake-signing-secret-not-used-outside-runner
+          OWNER_USER_ID: '1'
+          DATABASE_PATH: ${{ runner.temp }}/astrix-browser-test.db
+          FRONTEND_URL: http://127.0.0.1:3000
+          BACKEND_URL: http://127.0.0.1:4000
+          NEXT_PUBLIC_BACKEND_URL: http://127.0.0.1:4000
+          NEXT_TELEMETRY_DISABLED: '1'
+          NODE_ENV: development
+          PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/astrix-browser/node_modules/playwright/index.mjs
+        run: |
+          (cd backend && npm start) > "$RUNNER_TEMP/astrix-api.log" 2>&1 &
+          api_pid=$!
+          (cd frontend && npm run dev) > "$RUNNER_TEMP/astrix-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4000/health >/dev/null && curl -fsS http://127.0.0.1:3000/ >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:4000/health
+          node tests/browser-smoke.mjs

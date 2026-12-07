@@ -37,7 +37,7 @@ router.delete("/:id/credential",rateLimitUserAction("server_lifecycle"),async(re
 router.get("/:id/logs",async(req:AuthRequest,res)=>{
   const server=owned(req); if(!server)return res.status(404).json({error:"Server not found."});
   if(!isolatedRuntime())return res.status(503).json({error:"Isolated provider not configured."});
-  try{return res.json({logs:await workloadLogs(server.id)});}catch{return res.status(503).json({error:"Application logs unavailable."});}
+  try{return res.json({logs:await withWorkloadLock(server.id,()=>workloadLogs(server.id))});}catch{return res.status(503).json({error:"Application logs unavailable."});}
 });
 router.post("/:id/start",rateLimitUserAction("server_lifecycle"),async(req:AuthRequest,res)=>{
   const server=owned(req); if(!server)return res.status(404).json({error:"Server not found."});
