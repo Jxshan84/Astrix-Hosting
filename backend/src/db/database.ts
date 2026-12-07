@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import path from "node:path";
 import { runMigrations } from "./migrations.js";
+import { migrateSupport } from "./supportSchema.js";
 
 const configuredDatabasePath = process.env.DATABASE_PATH?.trim();
 if (process.env.NODE_ENV === "production" && (!configuredDatabasePath || configuredDatabasePath === ":memory:" || !path.isAbsolute(configuredDatabasePath))) {
@@ -125,6 +126,7 @@ db.exec(`
 `);
 
   runMigrations(db);
+  migrateSupport(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS workspace_progress (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
