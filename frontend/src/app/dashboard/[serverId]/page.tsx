@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import type { ChangeEvent, FormEvent } from "react";
+import VirtualCctv from "./VirtualCctv";
 
 const sections = [
   ["overview", "Overview"],
+  ["cctv", "Virtual CCTV"],
   ["console", "Console"],
   ["files", "Files"],
   ["resources", "Resources"],
@@ -530,6 +532,7 @@ export default function ServerPage() {
 
         {error && <div className="server-notice server-notice-error" role="alert">{error}</div>}
 
+        {section === "cctv" && <VirtualCctv serverId={serverId} runtime={server.type} />}
         {section === "overview" && (
           <div className="panel-grid">
             <div className="hero-card">

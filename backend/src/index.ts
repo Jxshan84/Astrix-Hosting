@@ -20,6 +20,8 @@ import announcementsRouter from "./routes/announcements.js";
 import botRouter from "./routes/bot.js";
 import welcomeRouter from "./routes/welcome.js";
 import workspaceRouter from "./routes/workspace.js";
+import workloadsRouter from "./routes/workloads.js";
+import { startWorkloadMonitor } from "./services/workload.js";
 import { attachConsole } from "./services/consoleService.js";
 import { attachStaffChat, canUseStaffChat } from "./services/staffChat.js";
 import { startOverloadMonitor } from "./services/overloadService.js";
@@ -146,6 +148,7 @@ app.use("/api/announcements", announcementsRouter);
 app.use("/api/bot", botRouter);
 app.use("/api/welcome", welcomeRouter);
 app.use("/api/workspace", workspaceRouter);
+app.use("/api/workloads", workloadsRouter);
 
 app.use("/api", (_req, res) => {
   return res.status(404).json({ error: "API endpoint not found." });
@@ -242,6 +245,7 @@ server.on("upgrade", (request, socket, head) => {
 });
 
 const stopOverloadMonitor = startOverloadMonitor();
+const stopWorkloadMonitor = startWorkloadMonitor();
 
 server.listen(port, host, () => {
   console.log(`Astrix Hosting Support API running on ${host}:${port}`);
@@ -254,6 +258,7 @@ function shutdown(signal: string) {
   shuttingDown = true;
   console.info(`Received ${signal}; draining API and console connections.`);
   stopOverloadMonitor();
+  stopWorkloadMonitor();
   for (const client of wss.clients) client.close(1001, "Server shutting down");
   const forceClose = setTimeout(() => {
     for (const client of wss.clients) client.terminate();

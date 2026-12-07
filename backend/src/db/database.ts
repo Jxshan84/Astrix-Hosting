@@ -135,5 +135,16 @@ db.exec(`
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_staff_chat_user ON staff_chat_messages(user_id, id);
+    CREATE TABLE IF NOT EXISTS workload_state (
+      server_id TEXT PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE,
+      desired_running INTEGER NOT NULL DEFAULT 0 CHECK(desired_running IN (0,1))
+    );
+    CREATE TABLE IF NOT EXISTS workload_alerts (
+      server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+      finished_at TEXT NOT NULL,
+      exit_code INTEGER NOT NULL,
+      oom INTEGER NOT NULL CHECK(oom IN (0,1)),
+      PRIMARY KEY(server_id, finished_at)
+    );
   `);
 
