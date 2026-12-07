@@ -2084,3 +2084,13 @@ textarea:focus {
     transition-duration:.01ms !important;
   }
 }
+
+/* V2 visual layer: decorative, no WebGL dependency. */
+.astrix-orbit { position: relative; display: grid; place-items: center; width: 116px; height: 116px; margin: 26px auto; perspective: 450px; color: #bba5ff; }
+.astrix-orbit i { position: absolute; inset: 5px; border: 1px solid #9b8aff; border-radius: 50%; box-shadow: 0 0 24px #7859ff66, inset 0 0 18px #7859ff44; animation: astrix-orbit 8s linear infinite; }
+.astrix-orbit i:nth-child(2) { animation-delay: -2.6s; border-color: #6de5ff; }
+.astrix-orbit i:nth-child(3) { animation-delay: -5.2s; border-color: #d1a8ff; }
+.astrix-orbit b { font-size: 36px; text-shadow: 0 0 26px #9b8aff; }
+@keyframes astrix-orbit { from { transform: rotateZ(0deg) rotateX(65deg); } to { transform: rotateZ(360deg) rotateX(65deg); } }
+.astrix-status-unknown { width: 10px; height: 10px; border-radius: 50%; background: #a2a2aa; flex-shrink: 0; }
+@media (prefers-reduced-motion: reduce) { .astrix-orbit i { animation: none; transform: rotateX(60deg) rotateZ(30deg); } }

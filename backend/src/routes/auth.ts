@@ -1,9 +1,9 @@
 import { Router, type Response } from "express";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
+import { signSession, verifySession } from "../services/session.js";
 import crypto from "node:crypto";
 import { db } from "../db/database.js";
-import { frontendRedirect, frontendUrl, jwtSecret } from "../config.js";
+import { frontendRedirect, frontendUrl } from "../config.js";
 import { isOwner, userPermissions } from "../middleware/auth.js";
 import { recordAudit } from "../services/audit.js";
 
@@ -20,19 +20,7 @@ type UserRecord = {
   created_at: string;
 };
 
-function createToken(user: UserRecord) {
-  return jwt.sign(
-    {
-      userId: user.id,
-      role: user.role,
-      plan: user.plan,
-    },
-    jwtSecret,
-    {
-      expiresIn: "7d",
-    }
-  );
-}
+const createToken = signSession;
 
 function publicUser(user: UserRecord) {
   return {
@@ -337,9 +325,7 @@ router.get("/me", (req, res) => {
   }
 
   try {
-    const payload = jwt.verify(token, jwtSecret) as {
-      userId: number;
-    };
+    const payload = verifySession(token);
 
     const user = db
       .prepare("SELECT * FROM users WHERE id = ?")

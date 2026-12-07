@@ -1,37 +1,22 @@
 import { Router, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
+import { signSession } from "../services/session.js";
+import { frontendRedirect, frontendUrl } from "../config.js";
 import crypto from "node:crypto";
 import { db } from "../db/database.js";
 
 const router = Router();
 
-const jwtSecret = process.env.JWT_SECRET;
-const FRONTEND_URL = (
-  process.env.FRONTEND_URL ||
-  "https://astrix-hosting-ebpy.vercel.app"
-).replace(/\/+$/, "");
+const createToken = signSession;
 
-function frontendRedirect(path: string): string {
-  return `${FRONTEND_URL}${path.startsWith("/") ? path : `/${path}`}`;
-}
-
-function createToken(user: any): string {
-  if (!jwtSecret || jwtSecret.length < 32) {
-    throw new Error("JWT_SECRET must be at least 32 characters.");
-  }
-
-  return jwt.sign(
-    { userId: user.id, role: user.role, plan: user.plan },
-    jwtSecret,
-    { expiresIn: "7d" }
-  );
+function validCallback(value: string | undefined): value is string {
+  return value === new URL("/api/auth/discord/callback", frontendUrl).toString();
 }
 
 function setSessionCookie(res: Response, token: string): void {
   res.cookie("astrix_session", token, {
     httpOnly: true,
-    secure: true,
+    secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: "/",
@@ -65,7 +50,7 @@ function readCookie(req: Request, name: string): string | undefined {
 function clearStateCookie(res: Response): void {
   res.clearCookie("discord_oauth_state", {
     httpOnly: true,
-    secure: true,
+    secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
   });
@@ -75,7 +60,7 @@ router.get("/discord", (_req, res) => {
   const clientId = process.env.DISCORD_CLIENT_ID;
   const callbackUrl = process.env.DISCORD_CALLBACK_URL;
 
-  if (!clientId || !callbackUrl) {
+  if (!clientId || !process.env.DISCORD_CLIENT_SECRET || !validCallback(callbackUrl)) {
     return res.redirect(
       frontendRedirect("/login?error=discord_not_configured")
     );
@@ -85,7 +70,7 @@ router.get("/discord", (_req, res) => {
 
   res.cookie("discord_oauth_state", state, {
     httpOnly: true,
-    secure: true,
+    secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     maxAge: 10 * 60 * 1000,
     path: "/",
@@ -139,7 +124,7 @@ router.get("/discord/callback", async (req, res) => {
     const clientSecret = process.env.DISCORD_CLIENT_SECRET;
     const callbackUrl = process.env.DISCORD_CALLBACK_URL;
 
-    if (!clientId || !clientSecret || !callbackUrl) {
+    if (!clientId || !clientSecret || !validCallback(callbackUrl)) {
       return res.redirect(
         frontendRedirect("/login?error=discord_not_configured")
       );
@@ -194,9 +179,10 @@ router.get("/discord/callback", async (req, res) => {
       username: string;
       global_name: string | null;
       email: string | null;
+      verified?: boolean;
     };
 
-    if (!discordUser.email) {
+    if (!discordUser.email || discordUser.verified !== true || !/^\d{17,20}$/.test(discordUser.id)) {
       return res.redirect(
         frontendRedirect("/login?error=discord_email_required")
       );
@@ -214,6 +200,9 @@ router.get("/discord/callback", async (req, res) => {
         .get(email) as any;
 
       if (user) {
+        if (user.discord_id && user.discord_id !== discordUser.id) {
+          return res.redirect(frontendRedirect("/login?error=discord_account_conflict"));
+        }
         db.prepare(
           "UPDATE users SET discord_id = ?, updated_at = ? WHERE id = ?"
         ).run(discordUser.id, new Date().toISOString(), user.id);
@@ -268,7 +257,7 @@ router.get("/discord/callback", async (req, res) => {
     setSessionCookie(res, createToken(user));
     return res.redirect(frontendRedirect("/dashboard"));
   } catch (error) {
-    console.error("Discord OAuth error:", error);
+    console.error("Discord OAuth failed.", error instanceof Error ? error.name : "UnknownError");
     return res.redirect(
       frontendRedirect("/login?error=discord_login_failed")
     );

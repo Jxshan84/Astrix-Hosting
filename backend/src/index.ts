@@ -82,6 +82,18 @@ app.get("/health", (_req, res) => {
   });
 });
 
+app.get("/api/status", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    db.prepare("SELECT 1").get();
+    let hosting = "unavailable";
+    try { await checkDockerConnection(); hosting = "connected"; } catch { /* provider unavailable */ }
+    return res.json({ api: "operational", database: "reachable", hosting });
+  } catch {
+    return res.status(503).json({ api: "degraded", database: "unavailable", hosting: "unknown" });
+  }
+});
+
 app.get("/health/ready", async (_req, res) => {
   try {
     db.prepare("SELECT 1").get();
@@ -156,10 +168,9 @@ const server = createServer(app);
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
 
 server.on("upgrade", (request, socket, head) => {
-  const url = new URL(
-    request.url || "/",
-    `http://${request.headers.host || "localhost"}`
-  );
+  let url: URL;
+  try { url = new URL(request.url || "/", "http://localhost"); }
+  catch { socket.destroy(); return; }
 
   const match = url.pathname.match(/^\/ws\/console\/([^/]+)$/);
 
@@ -178,7 +189,7 @@ server.on("upgrade", (request, socket, head) => {
   }
 
   try {
-    const payload = jwt.verify(token, jwtSecret) as {
+    const payload = jwt.verify(token, jwtSecret, { algorithms: ["HS256"] }) as {
       type?: string;
       userId?: number;
       serverId?: string;

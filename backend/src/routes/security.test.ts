@@ -93,7 +93,7 @@ const testProvider: ServerProvider = {
 describe("Astrix security and account workflows", () => {
 
 function session(userId: number, claims: Record<string, unknown> = {}) {
-  return `astrix_session=${jwt.sign({ userId, ...claims }, secret)}`;
+  return `astrix_session=${jwt.sign({ type: "session", userId, ...claims }, secret, { expiresIn: "7d" })}`;
 }
 
 async function request(
@@ -162,6 +162,17 @@ after(async () => {
     });
   }
   db.close();
+});
+
+test("console JWTs cannot authenticate HTTP sessions", async () => {
+  const consoleCookie = session(1, { type: "console", serverId: "owned-server" });
+  for (const path of ["/api/auth/me", "/api/admin/settings", "/api/servers"]) {
+    const result = await request(path, 1, { headers: { Cookie: consoleCookie } });
+    assert.equal(result.response.status, 401);
+  }
+  const legacy = jwt.sign({ userId: 1, role: "user", plan: "free" }, secret, { expiresIn: "7d" });
+  const result = await request("/api/auth/me", 1, { headers: { Cookie: "astrix_session=" + legacy } });
+  assert.equal(result.response.status, 200);
 });
 
 test("owner identity is server-configured; user role claims do not grant owner access", async () => {

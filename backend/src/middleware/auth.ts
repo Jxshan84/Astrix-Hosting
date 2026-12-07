@@ -1,6 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import jwt from "jsonwebtoken";
-import { jwtSecret } from "../config.js";
+import { verifySession } from "../services/session.js";
 import { db } from "../db/database.js";
 import { recordAudit } from "../services/audit.js";
 
@@ -50,9 +49,7 @@ export function requireAuth(
 
   let payload: { userId: number };
   try {
-    payload = jwt.verify(token, jwtSecret) as {
-      userId: number;
-    };
+    payload = verifySession(token);
   } catch {
     return res.status(401).json({
       error: "Invalid or expired session."

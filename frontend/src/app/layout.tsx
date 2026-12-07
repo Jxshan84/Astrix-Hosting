@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Astrix Hosting",
+  title: "Astrix Hosting | Where Your Bots Come Alive.",
   description: "Manage and monitor your Astrix Hosting servers.",
 };
 

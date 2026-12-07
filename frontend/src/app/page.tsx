@@ -1,3 +1,4 @@
+import LiveStatus from "./LiveStatus";
 import Link from "next/link";
 import Image from "next/image";
 import WelcomeRibbon from "./WelcomeRibbon";
@@ -76,10 +77,8 @@ export default function Home() {
       <section className="hero-section">
         <div className="hero-badge">✦ NEXT-GENERATION BOT HOSTING</div>
 
-        <h1>
-          Host beyond
-          <span> limits.</span>
-        </h1>
+        <div className="astrix-orbit" aria-hidden="true"><i/><i/><i/><b>✦</b></div>
+        <h1>Where Your Bots <span>Come Alive.</span></h1>
 
         <p>
           Fast, reliable and powerful hosting for your Discord bots,
@@ -137,30 +136,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="status" className="site-section">
-        <div className="section-heading">
-          <span>ASTRIX STATUS</span>
-          <h2>Everything looks healthy.</h2>
-          <p>Current Astrix Hosting service status.</p>
-        </div>
-
-        <div className="status-grid">
-          {[
-            ["Website", "Operational"],
-            ["Hosting API", "Operational"],
-            ["Server Management", "Operational"],
-            ["Online Support", "Available"]
-          ].map(([name, status]) => (
-            <div className="status-card" key={name}>
-              <div>
-                <strong>{name}</strong>
-                <small>{status}</small>
-              </div>
-              <span className="status-dot" />
-            </div>
-          ))}
-        </div>
-      </section>
+      <LiveStatus />
 
       <section id="features" className="site-section">
         <div className="section-heading">
