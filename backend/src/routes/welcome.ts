@@ -139,7 +139,9 @@ router.post("/claim", requireAuth, (req: AuthRequest, res) => {
   });
 });
 
-router.post("/quote", requireAuth, (_req: AuthRequest, res) => {
+router.post("/quote", requireAuth, (req: AuthRequest, res) => {
+  if (!req.userId || !eligible(req.userId)) return res.status(403).json({ error: "This account is not eligible for the welcome promotion." });
+  if (!campaignIsCurrent(campaign())) return res.status(410).json({ error: "This welcome promotion is not active." });
   return res.status(503).json({
     error: "Discount checkout is not configured. No coupon discount is currently available.",
   });

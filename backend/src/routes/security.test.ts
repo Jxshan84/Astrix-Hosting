@@ -434,7 +434,9 @@ test("staff permissions are explicit, staff cannot access owner controls, and an
       audience: "all_users",
     },
   });
-  assert.equal(preview.data.recipientCount, 7);
+  const expectedRecipients = (db.prepare("SELECT id FROM users ORDER BY id").all() as { id: number }[]).map(user => user.id);
+  assert.equal(preview.data.recipientCount, expectedRecipients.length);
+  assert.ok(expectedRecipients.length >= 7);
 
   const incompleteConfirmation = await request(`/api/admin/announcements/${id}/send`, 2, {
     method: "POST",
@@ -444,19 +446,19 @@ test("staff permissions are explicit, staff cannot access owner controls, and an
 
   const sent = await request(`/api/admin/announcements/${id}/send`, 2, {
     method: "POST",
-    body: { confirm: true, confirmedRecipientCount: 7 },
+    body: { confirm: true, confirmedRecipientCount: expectedRecipients.length },
   });
   assert.equal(sent.response.status, 200);
-  assert.equal(sent.data.deliveryCount, 7);
+  assert.equal(sent.data.deliveryCount, expectedRecipients.length);
   const duplicate = await request(`/api/admin/announcements/${id}/send`, 2, {
     method: "POST",
-    body: { confirm: true, confirmedRecipientCount: 7 },
+    body: { confirm: true, confirmedRecipientCount: expectedRecipients.length },
   });
   assert.equal(duplicate.response.status, 409);
   assert.equal(
     (db.prepare("SELECT COUNT(*) AS count FROM announcement_deliveries WHERE announcement_id = ?")
       .get(id) as { count: number }).count,
-    7
+    expectedRecipients.length
   );
 
   const revoked = await request("/api/admin/staff/2", 1, {
