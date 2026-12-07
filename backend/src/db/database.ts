@@ -167,6 +167,10 @@ db.exec(`
     );
     CREATE INDEX IF NOT EXISTS idx_billing_coupon_orders ON billing_orders(coupon_code,status);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_pending_user ON billing_orders(user_id) WHERE status='pending';
+    CREATE TABLE IF NOT EXISTS workload_credentials (
+      server_id TEXT PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE,
+      iv TEXT NOT NULL, ciphertext TEXT NOT NULL, tag TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS workload_state (
       server_id TEXT PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE,
       desired_running INTEGER NOT NULL DEFAULT 0 CHECK(desired_running IN (0,1))

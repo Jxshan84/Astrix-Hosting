@@ -1,8 +1,10 @@
 import { Router } from "express";
 import { db } from "../db/database.js";
 import { requireAuth, requireUnrestrictedAccount, rateLimitUserAction, type AuthRequest } from "../middleware/auth.js";
-import { readWorkload, startWorkload, stopWorkload, workloadLogs } from "../services/workload.js";
+import { changeWorkloadCredential, readWorkload, startWorkload, stopWorkload, workloadLogs } from "../services/workload.js";
 import { isolatedRuntime, withWorkloadLock } from "../services/workloadPolicy.js";
+import {credentialStatus} from "../services/credentials.js";
+import {credentialKey,validBotToken} from "../services/credentialPolicy.js";
 const router = Router();
 router.use(requireAuth,requireUnrestrictedAccount);
 router.use((_req,res,next)=>{res.set("Cache-Control","no-store");next();});
@@ -14,6 +16,23 @@ router.get("/:id", async (req:AuthRequest,res)=>{
   const server=owned(req); if(!server)return res.status(404).json({error:"Server not found."});
   if(!isolatedRuntime())return res.json({configured:false,state:null,stats:null,alerts:[]});
   try{return res.json(await withWorkloadLock(server.id,()=>readWorkload(server.id)));}catch{return res.status(503).json({error:"Application monitoring unavailable."});}
+});
+router.get("/:id/credential",(req:AuthRequest,res)=>{
+  const server=owned(req);if(!server)return res.status(404).json({error:"Server not found."});
+  return res.json(credentialStatus(server.id));
+});
+router.put("/:id/credential",rateLimitUserAction("server_lifecycle"),async(req:AuthRequest,res)=>{
+  const server=owned(req);if(!server)return res.status(404).json({error:"Server not found."});
+  if(!isolatedRuntime()||!credentialKey())return res.status(503).json({error:"Credential vault is not configured."});
+  if(!validBotToken(req.body?.token))return res.status(400).json({error:"Enter a valid bot token."});
+  try{await changeWorkloadCredential(server.id,req.body.token);return res.json(credentialStatus(server.id));}
+  catch{return res.status(409).json({error:"Credential could not be saved. Stop the application and check the provider."});}
+});
+router.delete("/:id/credential",rateLimitUserAction("server_lifecycle"),async(req:AuthRequest,res)=>{
+  const server=owned(req);if(!server)return res.status(404).json({error:"Server not found."});
+  if(!isolatedRuntime()||!credentialKey())return res.status(503).json({error:"Credential vault is not configured."});
+  try{await changeWorkloadCredential(server.id,null);return res.json(credentialStatus(server.id));}
+  catch{return res.status(409).json({error:"Credential could not be removed. Stop the application first."});}
 });
 router.get("/:id/logs",async(req:AuthRequest,res)=>{
   const server=owned(req); if(!server)return res.status(404).json({error:"Server not found."});

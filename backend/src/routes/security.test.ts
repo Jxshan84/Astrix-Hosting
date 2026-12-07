@@ -184,6 +184,9 @@ test("workload monitoring does not reveal another user's server", async () => {
   db.prepare("INSERT INTO servers(id,owner_user_id,name,type,container_name,created_at) VALUES (?,3,'sandbox','node',?,?)").run(id,"astrix-"+id,now);
   try {
     assert.equal((await request("/api/workloads/"+id,4)).response.status,404);
+    assert.equal((await request("/api/workloads/"+id+"/credential",4)).response.status,404);
+    assert.deepEqual((await request("/api/workloads/"+id+"/credential",3)).data,{available:false,stored:false,updatedAt:null});
+    assert.equal((await request("/api/workloads/"+id+"/credential",3,{method:"PUT",body:{token:"test-only-credential-value"}})).response.status,503);
     assert.equal((await request("/api/workloads/"+id+"/start",3,{method:"POST"})).response.status,503);
   }finally{db.prepare("DELETE FROM servers WHERE id=?").run(id);}
 });
