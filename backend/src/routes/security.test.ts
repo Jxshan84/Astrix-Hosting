@@ -17,6 +17,7 @@ import premiumSyncRouter from "./premiumSync.js";
 import botRouter from "./bot.js";
 import welcomeRouter from "./welcome.js";
 import workspaceRouter from "./workspace.js";
+import ticketsRouter from "./tickets.js";
 import workloadsRouter from "./workloads.js";
 import billingRouter from "./billing.js";
 import { createServerRouter } from "./servers.js";
@@ -144,6 +145,7 @@ before(async () => {
   app.use("/api/bot", botRouter);
   app.use("/api/welcome", welcomeRouter);
   app.use("/api/workspace", workspaceRouter);
+  app.use("/api/tickets", ticketsRouter);
   app.use("/api/workloads", workloadsRouter);
   app.use("/api/billing", billingRouter);
   app.use("/api/servers", createServerRouter(testProvider));
@@ -185,6 +187,58 @@ test("workload monitoring does not reveal another user's server", async () => {
     assert.equal((await request("/api/workloads/"+id+"/start",3,{method:"POST"})).response.status,503);
   }finally{db.prepare("DELETE FROM servers WHERE id=?").run(id);}
 });
+test("internal support protects private requests, staff notes, assignments and premium creation",async()=>{
+  const body={kind:"standard",subject:"Test support issue",category:"hosting",message:"Please investigate"};
+  assert.equal((await request("/api/tickets/staff/queue",3)).response.status,403);
+  assert.equal((await request("/api/tickets",3,{method:"POST",body:{...body,kind:"premium"}})).response.status,403);
+  const created=await request("/api/tickets",3,{method:"POST",body});
+  assert.equal(created.response.status,201);
+  const code=(created.data.ticket as {ticketCode:string}).ticketCode;
+  const path="/api/tickets/"+code;
+  try{
+    assert.equal((await request(path,4)).response.status,404);
+    assert.equal((await request(path+"/notes",3,{method:"POST",body:{message:"private"}})).response.status,403);
+    assert.equal((await request(path+"/assignment",1,{method:"PATCH",body:{userId:4}})).response.status,400);
+    db.prepare("INSERT OR IGNORE INTO staff_permissions(user_id,permission,granted_by,created_at) VALUES (2,'support_review',1,?)").run(new Date().toISOString());
+    assert.equal((await request(path+"/assignment",1,{method:"PATCH",body:{userId:2}})).response.status,200);
+    assert.equal((await request(path+"/notes",2,{method:"POST",body:{message:"staff-only investigation"}})).response.status,201);
+    assert.equal((await request(path+"/messages",2,{method:"POST",body:{message:"Support response"}})).response.status,201);
+    const own=await request(path,3);assert.equal(own.response.status,200);
+    assert.equal(JSON.stringify(own.data).includes("staff-only investigation"),false);
+    assert.equal(JSON.stringify(own.data).includes("Support response"),true);
+    const queue=await request("/api/tickets?kind=standard",3);
+    assert.ok((queue.data.tickets as {unread:number}[])[0].unread>0);
+    assert.equal((await request(path+"/read",3,{method:"POST"})).response.status,200);
+    assert.equal((await request(path+"/status",2,{method:"PATCH",body:{status:"resolved"}})).response.status,200);
+    assert.equal((await request(path+"/status",3,{method:"PATCH",body:{status:"open"}})).response.status,200);
+    const png=Buffer.from([137,80,78,71,13,10,26,10,1]);
+    const upload=await fetch(baseUrl+path+"/attachments",{method:"POST",headers:{Cookie:session(3),"Content-Type":"image/png","X-File-Name":"test.png"},body:png});
+    assert.equal(upload.status,201);
+    const file=(await upload.json() as {id:string}).id;
+    assert.equal((await fetch(baseUrl+path+"/attachments/"+file,{headers:{Cookie:session(4)}})).status,404);
+    const download=await fetch(baseUrl+path+"/attachments/"+file,{headers:{Cookie:session(3)}});
+    assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),png);
+    db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run();
+    assert.equal((await request("/api/tickets/staff/queue",2)).response.status,403);
+    assert.equal((await request(path,2)).response.status,404);
+    const invalidBug=await request("/api/tickets",3,{method:"POST",body:{...body,kind:"bug"}});
+    assert.equal(invalidBug.response.status,400);
+    const bug=await request("/api/tickets",3,{method:"POST",body:{...body,kind:"bug",severity:"high",affectedSection:"dashboard",steps:"Open dashboard"}});
+    assert.equal(bug.response.status,201);
+    const bugCode=(bug.data.ticket as {ticketCode:string}).ticketCode;
+    assert.equal((await request("/api/tickets/"+bugCode+"/status",1,{method:"PATCH",body:{status:"resolved"}})).response.status,200);
+    assert.ok(db.prepare("SELECT 1 FROM notifications WHERE user_id=3 AND title='Bug resolved'").get());
+    db.prepare("UPDATE users SET plan='premium' WHERE id=4").run();
+    assert.equal((await request("/api/tickets",4,{method:"POST",body:{...body,kind:"premium"}})).response.status,201);
+  }finally{
+    db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run();
+    db.prepare("UPDATE users SET plan='free' WHERE id=4").run();
+    db.prepare("DELETE FROM ticket_messages WHERE ticket_id IN (SELECT id FROM tickets WHERE subject=?)").run(body.subject);
+    db.prepare("DELETE FROM tickets WHERE subject=?").run(body.subject);
+    db.prepare("DELETE FROM notifications WHERE user_id=3 AND title IN ('Support reply','Support status updated','Bug resolved')").run();
+  }
+});
+
 test("workspace separates staff and member access, with persistent idempotent progress", async () => {
   assert.equal((await request("/api/workspace/chat", 3)).response.status, 403);
   assert.equal((await request("/api/workspace/chat/token",3)).response.status,403);

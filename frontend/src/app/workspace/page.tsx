@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import SupportOperationsLink from "../support/SupportOperationsLink";
 import { useEffect, useState, type FormEvent } from "react";
 type Lesson = { id: string; audience: "member" | "staff"; title: string; content: string; completed: boolean };
 type Workspace = { owner: boolean; profile: { username: string; title: string | null; perks: string | null }; staff: boolean; xp: number; level: number; badges: string[]; lessons: Lesson[] };
@@ -100,7 +101,7 @@ export default function WorkspacePage() {
   }
   return <main className="astrix-workspace">
     <Link href="/dashboard">← Dashboard</Link>
-    {workspace?.staff && <Link className="obsidian-button secondary" href="/support/dashboard">Support operations</Link>}
+    {workspace?.staff && <SupportOperationsLink/>}
     <h1>Astrix Academy</h1><p>Where Your Bots Come Alive.</p>
     {error && <p role="alert">{error} <Link href="/login">Sign in</Link></p>}
     {!workspace && !error && <p>Loading workspace…</p>}

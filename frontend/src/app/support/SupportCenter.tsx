@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import {useCallback,useEffect,useState,type FormEvent} from "react";
+import {useCallback,useEffect,useRef,useState,type FormEvent} from "react";
 import SupportContacts from "./contacts";
 export type Kind="standard"|"bug"|"premium";
 type Ticket={id:number;ticket_code:string;subject:string;user_name:string;kind:Kind;category:string;priority:string;status:string;assigned_user_id:number|null;assigned_name:string|null;unread:number;updated_at:string;severity:string|null};
@@ -21,16 +21,18 @@ export default function SupportCenter({kind="standard",staffMode=false}:{kind?:K
  const [cap,setCap]=useState<Cap|null>(null),[tickets,setTickets]=useState<Ticket[]>([]);
  const [error,setError]=useState(""),[notice,setNotice]=useState(""),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
  const [filter,setFilter]=useState(staffMode?"":"all"),[status,setStatus]=useState(""),[assignment,setAssignment]=useState(""),[query,setQuery]=useState("");
+ const requestId=useRef(0);
  const load=useCallback(async()=>{
+   const current=++requestId.current;
    try{
-    const c=await supportApi<Cap>("/capabilities");setCap(c);
+    const c=await supportApi<Cap>("/capabilities");if(current!==requestId.current)return;setCap(c);
     if(staffMode&&!c.staff){setTickets([]);throw Error("Support staff permission required.");}
     const path=staffMode?"/staff/queue?"+new URLSearchParams({kind:filter,status,assignment,q:query}):"?kind="+kind;
-    const data=await supportApi<{tickets:Ticket[]}>(path);setTickets(data.tickets);setError("");
-   }catch(e){setTickets([]);setError(e instanceof Error?e.message:"Support unavailable.");}
-   finally{setLoading(false);}
+    const data=await supportApi<{tickets:Ticket[]}>(path);if(current!==requestId.current)return;setTickets(data.tickets);setError("");
+   }catch(e){if(current!==requestId.current)return;setTickets([]);setError(e instanceof Error?e.message:"Support unavailable.");}
+   finally{if(current===requestId.current)setLoading(false);}
  },[staffMode,kind,filter,status,assignment,query]);
- useEffect(()=>{void load();const timer=setInterval(()=>void load(),15000);return()=>clearInterval(timer);},[load]);
+ useEffect(()=>{void load();const timer=setInterval(()=>void load(),15000);return()=>{clearInterval(timer);requestId.current++;};},[load]);
  async function create(e:FormEvent<HTMLFormElement>){
   e.preventDefault();setBusy(true);setError("");setNotice("");
   const form=e.currentTarget,data=new FormData(form);

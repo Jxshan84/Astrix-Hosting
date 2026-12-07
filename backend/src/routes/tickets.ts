@@ -83,10 +83,10 @@ router.get("/:code",(req:AuthRequest,res)=>{
   const t=lookup(req,res);if(!t)return;
   const canStaff=staff(req.userId);
   const ticket=db.prepare("SELECT t.*,u.username AS assigned_name FROM tickets t LEFT JOIN users u ON u.id=t.assigned_user_id WHERE t.id=?").get(t.id);
-  const messages=db.prepare("SELECT * FROM ticket_messages WHERE ticket_id=? ORDER BY id ASC LIMIT 500").all(t.id);
+  const messages=db.prepare("SELECT * FROM ticket_messages WHERE ticket_id=? ORDER BY id DESC LIMIT 500").all(t.id);
   const attachments=db.prepare("SELECT id,name,mime,size,created_at FROM ticket_attachments WHERE ticket_id=? ORDER BY created_at").all(t.id);
   const history=db.prepare("SELECT e.id,e.kind,e.detail,e.staff_only,e.created_at,u.username FROM ticket_events e JOIN users u ON u.id=e.actor_id WHERE e.ticket_id=? AND (e.staff_only=0 OR ?=1) ORDER BY e.id DESC LIMIT 200").all(t.id,canStaff?1:0);
-  return res.json({ticket,messages,attachments,history,staff:canStaff});
+  return res.json({ticket,messages:messages.reverse(),attachments,history,staff:canStaff});
 });
 router.post("/:code/read",limit("read",60),(req:AuthRequest,res)=>{const t=lookup(req,res);if(!t)return;markRead(t,req.userId!,staff(req.userId));res.json({read:true});});
 router.post("/:code/messages",limit("message",30),(req:AuthRequest,res)=>{
