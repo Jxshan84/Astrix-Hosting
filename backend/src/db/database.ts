@@ -135,6 +135,32 @@ db.exec(`
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_staff_chat_user ON staff_chat_messages(user_id, id);
+    CREATE TABLE IF NOT EXISTS staff_profiles (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      perks TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS billing_coupons (
+      code TEXT PRIMARY KEY,
+      percent INTEGER NOT NULL CHECK(percent BETWEEN 1 AND 50),
+      max_uses INTEGER NOT NULL CHECK(max_uses BETWEEN 1 AND 10000),
+      expires_at TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+    );
+    CREATE TABLE IF NOT EXISTS billing_orders (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plan TEXT NOT NULL CHECK(plan IN ('starter','pro','premium')),
+      amount INTEGER NOT NULL CHECK(amount > 0),
+      coupon_code TEXT REFERENCES billing_coupons(code),
+      status TEXT NOT NULL CHECK(status IN ('pending','paid','expired','failed')),
+      provider_session TEXT UNIQUE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_billing_coupon_orders ON billing_orders(coupon_code,status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_pending_user ON billing_orders(user_id) WHERE status='pending';
     CREATE TABLE IF NOT EXISTS workload_state (
       server_id TEXT PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE,
       desired_running INTEGER NOT NULL DEFAULT 0 CHECK(desired_running IN (0,1))

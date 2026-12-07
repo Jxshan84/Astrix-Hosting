@@ -3,7 +3,8 @@ import jwt from "jsonwebtoken";
 import { jwtSecret } from "../config.js";
 import { broadcastStaffChat, canUseStaffChat } from "../services/staffChat.js";
 import { db } from "../db/database.js";
-import { requireAuth, requireUnrestrictedAccount, isOwner, userPermissions, type AuthRequest } from "../middleware/auth.js";
+import { recordAudit } from "../services/audit.js";
+import { requireAuth, requireOwner, requireUnrestrictedAccount, isOwner, userPermissions, type AuthRequest } from "../middleware/auth.js";
 
 const router = Router();
 const lessons = [
@@ -30,7 +31,8 @@ router.get("/", (req: AuthRequest, res) => {
   const completed = new Set((db.prepare("SELECT lesson_id FROM workspace_progress WHERE user_id = ?").all(userId) as {lesson_id: string}[]).map(row => row.lesson_id));
   const count = visible.filter(lesson => completed.has(lesson.id)).length;
   const xp = count * 25;
-  return res.json({ staff, xp, level: 1 + Math.floor(xp / 50), badges: count ? ["Academy learner", ...(count >= 2 ? ["Academy explorer"] : [])] : [], lessons: visible.map(lesson => ({ ...lesson, completed: completed.has(lesson.id) })) });
+  const profile = db.prepare("SELECT u.username, p.title, p.perks FROM users u LEFT JOIN staff_profiles p ON p.user_id=u.id WHERE u.id=?").get(userId);
+  return res.json({ owner: isOwner(userId), profile, staff, xp, level: 1 + Math.floor(xp / 50), badges: count ? ["Academy learner", ...(count >= 2 ? ["Academy explorer"] : [])] : [], lessons: visible.map(lesson => ({ ...lesson, completed: completed.has(lesson.id) })) });
 });
 router.post("/lessons/:lessonId/complete", (req: AuthRequest, res) => {
   const userId = req.userId!;
@@ -38,6 +40,21 @@ router.post("/lessons/:lessonId/complete", (req: AuthRequest, res) => {
   if (!lesson) return res.status(404).json({ error: "Lesson not found." });
   db.prepare("INSERT OR IGNORE INTO workspace_progress(user_id, lesson_id, completed_at) VALUES (?, ?, ?)").run(userId, lesson.id, new Date().toISOString());
   return res.json({ completed: true });
+});
+router.get("/profiles", requireStaff, (_req, res) => {
+  const rows = db.prepare(`SELECT u.id, u.username, p.title, p.perks,
+    (SELECT COUNT(*) FROM workspace_progress w WHERE w.user_id=u.id) * 25 AS xp
+    FROM users u LEFT JOIN staff_profiles p ON p.user_id=u.id
+    WHERE EXISTS(SELECT 1 FROM staff_permissions s WHERE s.user_id=u.id)
+    ORDER BY u.username LIMIT 100`).all();
+  return res.json({profiles:rows});
+});
+router.put("/profiles/:userId", requireOwner, (req: AuthRequest,res)=>{
+  const id=Number(req.params.userId),title=req.body?.title,perks=req.body?.perks;
+  if(!Number.isSafeInteger(id)||id<1||!isStaff(id)||typeof title!=="string"||!title.trim()||title.length>60||typeof perks!=="string"||perks.length>250)return res.status(400).json({error:"Invalid staff profile."});
+  db.prepare("INSERT INTO staff_profiles(user_id,title,perks,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET title=excluded.title,perks=excluded.perks,updated_at=excluded.updated_at").run(id,title.trim(),perks.trim(),new Date().toISOString());
+  recordAudit("staff.profile_updated",req.userId??null,id,{});
+  return res.json({saved:true});
 });
 router.get("/chat/token", requireStaff, (req: AuthRequest, res) => {
   if (!canUseStaffChat(req.userId!)) return res.status(403).json({ error: "Staff access required." });

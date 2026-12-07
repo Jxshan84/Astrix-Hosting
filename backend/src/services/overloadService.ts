@@ -112,8 +112,8 @@ async function checkOverload() {
 
       try {
         const owner = db.prepare(`
-          SELECT owner_user_id FROM servers WHERE container_name = ?
-        `).get(name) as { owner_user_id: number } | undefined;
+          SELECT owner_user_id FROM servers WHERE container_name = ? OR ('astrix-app-' || id) = ?
+        `).get(name, name) as { owner_user_id: number } | undefined;
         const now = new Date().toISOString();
         const incident = db.prepare(`
           INSERT INTO security_incidents

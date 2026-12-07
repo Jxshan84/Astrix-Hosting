@@ -17,6 +17,8 @@ import premiumSyncRouter from "./premiumSync.js";
 import botRouter from "./bot.js";
 import welcomeRouter from "./welcome.js";
 import workspaceRouter from "./workspace.js";
+import workloadsRouter from "./workloads.js";
+import billingRouter from "./billing.js";
 import { createServerRouter } from "./servers.js";
 import { requireAuth, requireUnrestrictedAccount } from "../middleware/auth.js";
 import * as dockerFiles from "../services/dockerFileService.js";
@@ -142,6 +144,8 @@ before(async () => {
   app.use("/api/bot", botRouter);
   app.use("/api/welcome", welcomeRouter);
   app.use("/api/workspace", workspaceRouter);
+  app.use("/api/workloads", workloadsRouter);
+  app.use("/api/billing", billingRouter);
   app.use("/api/servers", createServerRouter(testProvider));
   app.get("/restricted", requireAuth, requireUnrestrictedAccount, (_req, res) => {
     res.json({ allowed: true });
@@ -166,6 +170,21 @@ after(async () => {
   db.close();
 });
 
+test("billing is owner-controlled and fails closed without test credentials", async () => {
+  const coupon={code:"TESTCOUPON",percent:10,maxUses:2,expiresAt:new Date(Date.now()+86400000).toISOString()};
+  assert.equal((await request("/api/billing/coupons",3,{method:"POST",body:coupon})).response.status,403);
+  assert.equal((await request("/api/billing/coupons",1,{method:"POST",body:coupon})).response.status,201);
+  assert.equal((await request("/api/billing/checkout",3,{method:"POST",body:{plan:"starter",coupon:"TESTCOUPON"}})).response.status,503);
+  assert.equal((await request("/api/billing/coupons",3)).response.status,403);
+});
+test("workload monitoring does not reveal another user's server", async () => {
+  const now=new Date().toISOString(),id="11111111-1111-4111-8111-111111111111";
+  db.prepare("INSERT INTO servers(id,owner_user_id,name,type,container_name,created_at) VALUES (?,3,'sandbox','node',?,?)").run(id,"astrix-"+id,now);
+  try {
+    assert.equal((await request("/api/workloads/"+id,4)).response.status,404);
+    assert.equal((await request("/api/workloads/"+id+"/start",3,{method:"POST"})).response.status,503);
+  }finally{db.prepare("DELETE FROM servers WHERE id=?").run(id);}
+});
 test("workspace separates staff and member access, with persistent idempotent progress", async () => {
   assert.equal((await request("/api/workspace/chat", 3)).response.status, 403);
   assert.equal((await request("/api/workspace/lessons/staff-safety/complete", 3, { method: "POST" })).response.status, 404);

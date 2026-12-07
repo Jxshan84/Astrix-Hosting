@@ -21,6 +21,7 @@ import botRouter from "./routes/bot.js";
 import welcomeRouter from "./routes/welcome.js";
 import workspaceRouter from "./routes/workspace.js";
 import workloadsRouter from "./routes/workloads.js";
+import billingRouter, { stripeWebhook } from "./routes/billing.js";
 import { startWorkloadMonitor } from "./services/workload.js";
 import { attachConsole } from "./services/consoleService.js";
 import { attachStaffChat, canUseStaffChat } from "./services/staffChat.js";
@@ -75,6 +76,7 @@ app.use(
     },
   })
 );
+app.post("/api/billing/stripe/webhook", express.raw({ type: "application/json", limit: "256kb" }), stripeWebhook);
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 
@@ -149,6 +151,7 @@ app.use("/api/bot", botRouter);
 app.use("/api/welcome", welcomeRouter);
 app.use("/api/workspace", workspaceRouter);
 app.use("/api/workloads", workloadsRouter);
+app.use("/api/billing", billingRouter);
 
 app.use("/api", (_req, res) => {
   return res.status(404).json({ error: "API endpoint not found." });
