@@ -15,7 +15,7 @@ export async function copyVerifiedDatabase(source:string,destination:string){
     const copy=new Database(candidate,{readonly:true,fileMustExist:true});
     try{
       if(copy.pragma("integrity_check",{simple:true})!=="ok")throw Error("SQLite integrity check failed");
-      if(copy.pragma("foreign_key_check").length)throw Error("SQLite foreign key check failed");
+      if((copy.pragma("foreign_key_check") as unknown[]).length)throw Error("SQLite foreign key check failed");
     }finally{copy.close();}
     await link(candidate,destination); // atomic, fails if destination already exists
   }finally{await rm(temp,{recursive:true,force:true});}

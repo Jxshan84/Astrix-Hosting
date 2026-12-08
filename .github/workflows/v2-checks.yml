@@ -147,3 +147,28 @@ jobs:
           ASTRIX_ISOLATED_RUNTIME: runsc
           ASTRIX_CREDENTIAL_KEY: '1111111111111111111111111111111111111111111111111111111111111111'
         run: node tests/sandbox-smoke.cjs
+  production-public-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read-only public baseline (no credentials or mutations)
+        run: |
+          node --input-type=module <<'JS'
+          const origin="https://astrix-hosting-ebpy.vercel.app";
+          for(const path of ["/","/api/status","/api/support/info"]){
+            try{
+              const r=await fetch(origin+path,{signal:AbortSignal.timeout(20000),redirect:"manual"});
+              console.log("Production public "+path+" HTTP "+r.status);
+              if(path==="/api/status"&&r.ok){
+                const data=await r.json();
+                for(const key of ["api","database","hosting"]){
+                  const value=data[key];
+                  if(["operational","degraded","reachable","unavailable","connected","unknown"].includes(value))console.log(key+": "+value);
+                }
+              }
+            }catch{console.log("Production public "+path+" unavailable from CI");}
+          }
+          JS
