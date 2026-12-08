@@ -1,15 +1,20 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
+// Disable interactive controls until React has attached event handlers.
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
 export default function RegisterPage() {
   const router = useRouter();
+  const ready = useSyncExternalStore(subscribe, clientReady, serverReady);
 
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
-  const [discordId, setDiscordId] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -34,7 +39,6 @@ export default function RegisterPage() {
           email,
           username,
           password,
-          discordId: discordId || undefined,
           termsAccepted: true,
           privacyAccepted: true,
         })
@@ -50,7 +54,7 @@ export default function RegisterPage() {
       if (new URLSearchParams(window.location.search).get("welcome") === "claim") {
         await fetch("/api/welcome/claim", { method: "POST", credentials: "include" }).catch(() => undefined);
       }
-      router.push("/dashboard");
+      router.replace("/dashboard");
     } catch {
       setError("Unable to connect to Astrix Hosting.");
     } finally {
@@ -76,10 +80,12 @@ export default function RegisterPage() {
 
         <div className="auth-divider"><span>or create with email</span></div>
 
-        <form onSubmit={register}>
+        <form onSubmit={register} aria-busy={!ready || loading}><fieldset className="auth-fields" disabled={!ready || loading}>
           <input
             type="text"
             placeholder="Username"
+            autoComplete="username"
+            aria-label="Username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             required
@@ -88,21 +94,20 @@ export default function RegisterPage() {
           <input
             type="email"
             placeholder="Email address"
+            autoComplete="email"
+            aria-label="Email address"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
           />
 
-          <input
-            type="text"
-            placeholder="Discord ID (optional)"
-            value={discordId}
-            onChange={(e) => setDiscordId(e.target.value)}
-          />
+          <p className="auth-hint">Link your Discord identity through verified Discord sign-in rather than entering an unverified ID.</p>
 
           <input
             type="password"
             placeholder="Password (8+ characters)"
+            autoComplete="new-password"
+            aria-label="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             minLength={8}
@@ -135,10 +140,10 @@ export default function RegisterPage() {
 
         {error && <div className="auth-error">{error}</div>}
 
-          <button type="submit" disabled={loading}>
+          <button type="submit" disabled={!ready || loading}>
             {loading ? "Creating account..." : "Create Account"}
           </button>
-        </form>
+        </fieldset></form>
 
         <p className="auth-footer">
           Already have an account?{" "}

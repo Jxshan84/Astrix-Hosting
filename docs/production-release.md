@@ -1,0 +1,23 @@
+# Astrix Hosting V2 — production gates
+
+This checklist is for the existing Vercel project and Render API only. No new projects, paid services, or production changes are authorized by this document.
+
+## Release gates
+
+- All GitHub Actions jobs and the current Vercel preview must pass on the same PR head.
+- Verify production frontend origin and both backend-origin settings match the existing public Render HTTPS origin. Check preview variables are separate from production.
+- Inspect existing Render service branch, build/start commands, deployed commit, health, runtime availability, exact allowed origins and OAuth callbacks. Never copy secret values into logs or PR comments.
+- Confirm the production SQLite database path resolves to an existing persistent disk mount. Take a consistent backup and verify restore on isolated storage before schema migration. Local persistence tests do not prove Render disk persistence.
+- Verify owner identity, registration/login/logout, Google and Discord OAuth, staff permission revocation, support CRUD, attachment isolation, premium authorization and WebSocket access against isolated staging data. Do not test write operations against live customer data.
+- Verify dedicated gVisor engine, sandbox network policy and quotas, actual bot connectivity and crash handling. Keep workload execution disabled until verified.
+- Billing remains test-only until approved real-payment provider, verified signed webhooks, entitlements, reconciliation, refunds and recurring billing are implemented.
+- Obtain owner approval on the exact commit and deployment plan. Do not merge or deploy automatically.
+
+## Rollout after explicit approval
+
+1. Record existing frontend/backend deployment IDs, release commit, current health and backup verification.
+2. Review Render's auto-deploy behavior and coordinate backend schema upgrade before switching the frontend. If this cannot be done safely with existing settings, stop for owner approval.
+3. Merge only the approved PR head, deploy existing services, verify health and read-only production smoke checks. Use designated test accounts for any separately approved write checks.
+4. If checks fail, restore previous frontend/backend deployments and assess database compatibility before any database restoration. Do not overwrite a live database without explicit approval.
+
+Public support contact: https://discord.gg/tSmbepQSc3 and sasukeuchicha46535@gmail.com.
