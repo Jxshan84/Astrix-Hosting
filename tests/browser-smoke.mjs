@@ -3,6 +3,11 @@ const {chromium}=await import(process.env.PLAYWRIGHT_PACKAGE||"playwright");
 const base="http://127.0.0.1:3000";
 const backend="http://127.0.0.1:4000";
 const browser=await chromium.launch({headless:true});
+function diagnose(page,label){
+  page.on("pageerror",e=>console.log(label+" JS error: "+e.message.slice(0,300)));
+  page.on("requestfailed",r=>console.log(label+" request failed: "+new URL(r.url()).pathname+" "+r.failure()?.errorText));
+  page.on("response",r=>{if(r.status()>=400&&r.url().startsWith(base+"/_next/"))console.log(label+" asset "+r.status()+" "+new URL(r.url()).pathname);});
+}
 const password="CI-only-example-password-123";
 async function visible(locator){await locator.waitFor({state:"visible",timeout:30000});}
 async function noOverflow(page,label){
@@ -17,7 +22,7 @@ try{
   const owner=await browser.newContext({viewport:{width:1280,height:800}});
   await register(owner,"ci_owner");
   const member=await browser.newContext({viewport:{width:360,height:800},isMobile:true,hasTouch:true,reducedMotion:"reduce"});
-  const page=await member.newPage();
+  const page=await member.newPage();diagnose(page,"member");
   await page.goto(base);await visible(page.getByRole("heading",{name:"Where Your Bots Come Alive."}));
   await noOverflow(page,"mobile home");
   assert.equal(await page.locator('a[href="https://discord.gg/tSmbepQSc3"]').first().getAttribute("target"),"_blank");
@@ -53,7 +58,7 @@ try{
   await visible(page.getByRole("heading",{name:"CI mobile ticket"}));
   await noOverflow(page,"mobile conversation");
   const code=page.url().split("/").pop();
-  const op=await owner.newPage();
+  const op=await owner.newPage();diagnose(op,"owner");
   await op.goto(base+"/support/dashboard");
   await visible(op.getByRole("link",{name:/CI mobile ticket/}));
   await op.getByRole("link",{name:/CI mobile ticket/}).click();
@@ -69,6 +74,23 @@ try{
   await page.goto(base+"/support/premium");await visible(page.getByRole("heading",{name:"Premium members only"}));
   assert.equal((await member.request.post(base+"/api/support/tickets",{data:{kind:"premium",subject:"Forbidden",category:"general",message:"Test"}})).status(),403);
   await page.goto(base+"/support/bugs");await visible(page.getByRole("heading",{name:"Report a bug"}));await noOverflow(page,"mobile bug report");
+  await page.getByLabel("Bug title").fill("CI browser bug");
+  await page.getByLabel("Steps to reproduce").fill("Open dashboard");
+  await page.getByLabel("Description",{exact:true}).fill("Browser integration bug fixture.");
+  await page.getByRole("button",{name:"Submit request"}).click();
+  await visible(page.getByRole("link",{name:/CI browser bug/}));
+  // Promote only the synthetic fixture in its own temporary SQLite database.
+  const {createRequire}=await import("node:module");
+  const require=createRequire(new URL("../backend/package.json",import.meta.url));
+  const Database=require("better-sqlite3");
+  const fixture=new Database(process.env.DATABASE_PATH,{fileMustExist:true});
+  try{assert.equal(fixture.prepare("UPDATE users SET plan='premium' WHERE username='ci_member'").run().changes,1);}finally{fixture.close();}
+  await page.goto(base+"/support/premium");
+  await visible(page.getByRole("heading",{name:"Create priority request"}));
+  await page.getByLabel("Subject",{exact:true}).fill("CI premium request");
+  await page.getByLabel("Description",{exact:true}).fill("Premium fixture request.");
+  await page.getByRole("button",{name:"Submit request"}).click();
+  await visible(page.getByRole("link",{name:/CI premium request/}));
   const outsider=await browser.newContext();await register(outsider,"ci_outsider");
   assert.equal((await outsider.request.get(base+"/api/support/tickets/"+code)).status(),404);
   const denied=await fetch(backend+"/health",{headers:{Origin:"https://untrusted.example.test"}});

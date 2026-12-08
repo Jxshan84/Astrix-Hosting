@@ -21,3 +21,7 @@ This checklist is for the existing Vercel project and Render API only. No new pr
 4. If checks fail, restore previous frontend/backend deployments and assess database compatibility before any database restoration. Do not overwrite a live database without explicit approval.
 
 Public support contact: https://discord.gg/tSmbepQSc3 and sasukeuchicha46535@gmail.com.
+
+## Safe database rehearsal
+
+After backend build, `node dist/backup-cli.js /absolute/source.db /absolute/new-backup.db` uses SQLite online backup, validates integrity and foreign keys, and refuses existing destinations. A restore rehearsal uses the backup as source and a new isolated destination. Keep real backups on approved encrypted storage with restricted access; never upload production database contents to CI. CI uses synthetic WAL data only.

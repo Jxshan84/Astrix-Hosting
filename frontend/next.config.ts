@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 // Preview deployments never inherit production API credentials or endpoints.
 const isPreview = process.env.VERCEL_ENV === "preview";
+// Only the disposable GitHub Actions runner may build against the exact loopback fixture.
+const ciLoopback = process.env.GITHUB_ACTIONS === "true" && process.env.CI === "true" && !process.env.VERCEL && !process.env.VERCEL_ENV && process.env.ASTRIX_CI_LOOPBACK === "1";
 const backendUrl = (isPreview ? process.env.PREVIEW_BACKEND_URL : process.env.BACKEND_URL)?.trim() ||
   (process.env.NODE_ENV === "production" ? "" : "http://127.0.0.1:4000");
 const publicBackendUrl = (isPreview ? process.env.NEXT_PUBLIC_PREVIEW_BACKEND_URL : process.env.NEXT_PUBLIC_BACKEND_URL)?.trim();
@@ -26,7 +28,7 @@ function validateBackendOrigin(value: string, label: string) {
     url.pathname !== "/" ||
     url.search ||
     url.hash ||
-    (process.env.NODE_ENV === "production" && url.protocol !== "https:")
+    (process.env.NODE_ENV === "production" && url.protocol !== "https:" && !(ciLoopback && url.origin === "http://127.0.0.1:4000"))
   ) {
     throw new Error(`${label} must be an exact HTTPS origin in production.`);
   }
