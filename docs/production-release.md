@@ -25,3 +25,7 @@ Public support contact: https://discord.gg/tSmbepQSc3 and sasukeuchicha46535@gma
 ## Safe database rehearsal
 
 After backend build, `node dist/backup-cli.js /absolute/source.db /absolute/new-backup.db` uses SQLite online backup, validates integrity and foreign keys, and refuses existing destinations. A restore rehearsal uses the backup as source and a new isolated destination. Keep real backups on approved encrypted storage with restricted access; never upload production database contents to CI. CI uses synthetic WAL data only.
+
+## Isolated workload DNS
+
+Docker's embedded DNS does not work inside the gVisor userspace network stack on custom bridges (see https://gvisor.dev/docs/user_guide/faq/). A named egress network now requires `ASTRIX_WORKLOAD_RESOLV_CONF`, an absolute operator-managed resolver file containing one to three non-loopback nameserver IP lines. It must be available on both the API and Docker host at the same path and must not be writable by workload users. Mounting it read-only preserves sandbox isolation. The default `none` network never mounts a resolver. Do not use host networking or configure arbitrary customer-controlled resolver paths. The production network, DNS egress policy, and tenant isolation still require verification.

@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { db } from "../db/database.js";
 import {readCredential,storeCredential,deleteCredential} from "./credentials.js";
 import {redactCredential} from "./credentialPolicy.js";
-import { isolationArgs, isolatedRuntime, runtimeCommand, runtimeNetwork, workloadName, withWorkloadLock } from "./workloadPolicy.js";
+import { isolationArgs, isolatedRuntime, runtimeCommand, runtimeNetwork, runtimeDnsArgs, workloadName, withWorkloadLock } from "./workloadPolicy.js";
 const exec = promisify(execFile);
 async function docker(args: string[], env = process.env) { return exec("docker", args, { timeout: 30000, maxBuffer: 512 * 1024, env }); }
 type State = { Status: string; Running: boolean; ExitCode: number; OOMKilled: boolean; FinishedAt: string; StartedAt: string };
@@ -45,12 +45,13 @@ export async function startWorkload(server: Record) {
     await readWorkload(server.id);
     await removeWorkload(server.id);
     const name = workloadName(server.id);
+    const network=runtimeNetwork(), dnsArgs=runtimeDnsArgs(network);
     const botToken=readCredential(server.id);
     const launchEnv={...process.env};
     delete launchEnv.DISCORD_TOKEN;
     delete launchEnv.DISCORD_BOT_TOKEN;
     if(botToken)launchEnv.DISCORD_TOKEN=botToken;
-    await docker(["create","--name",name,...isolationArgs(runtimeNetwork()),...(botToken?["--env","DISCORD_TOKEN"]:[]),"--user","1000:1000","--memory",server.allocated_memory_mb+"m","--memory-swap",server.allocated_memory_mb+"m","--cpus",String(server.allocated_cpu_cores),"--init","--mount","type=volume,source=astrix-data-"+server.id+",target=/home/container,readonly","--workdir","/home/container","--entrypoint",command.executable,command.image,...command.args],launchEnv);
+    await docker(["create","--name",name,...isolationArgs(network),...dnsArgs,...(botToken?["--env","DISCORD_TOKEN"]:[]),"--user","1000:1000","--memory",server.allocated_memory_mb+"m","--memory-swap",server.allocated_memory_mb+"m","--cpus",String(server.allocated_cpu_cores),"--init","--mount","type=volume,source=astrix-data-"+server.id+",target=/home/container,readonly","--workdir","/home/container","--entrypoint",command.executable,command.image,...command.args],launchEnv);
     db.prepare("INSERT INTO workload_state(server_id, desired_running) VALUES (?,1) ON CONFLICT(server_id) DO UPDATE SET desired_running=1").run(server.id);
     try { await docker(["start",name]); }
     catch (error) { db.prepare("UPDATE workload_state SET desired_running=0 WHERE server_id=?").run(server.id); throw error; }

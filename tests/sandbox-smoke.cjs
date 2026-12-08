@@ -1,7 +1,8 @@
 const assert=require("node:assert/strict");
 const {execFileSync}=require("node:child_process");
 const {randomUUID}=require("node:crypto");
-const {mkdtempSync,writeFileSync,rmSync}=require("node:fs");
+const {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync}=require("node:fs");
+const {isIP}=require("node:net");
 const {tmpdir}=require("node:os");
 const path=require("node:path");
 const {db}=require("../backend/dist/db/database.js");
@@ -44,6 +45,11 @@ async function main(){
    assert.ok(!logs.includes(token)&&logs.includes("[REDACTED BOT TOKEN]"));
    assert.ok(isolated.alerts.length);
    assert.ok(db.prepare("SELECT 1 FROM notifications WHERE user_id=1 AND title='Application crashed'").get());
+   const hostResolvers=readFileSync(existsSync("/run/systemd/resolve/resolv.conf")?"/run/systemd/resolve/resolv.conf":"/etc/resolv.conf","utf8").split(/\r?\n/).map(l=>/^nameserver\s+(\S+)$/.exec(l.trim())?.[1]).filter(ip=>ip&&isIP(ip)===4&&!/^(127\.|0\.)/.test(ip)).slice(0,3);
+   assert.ok(hostResolvers.length,"CI host has no reachable resolver configuration");
+   const resolver=path.join(dir,"resolv.conf");
+   writeFileSync(resolver,hostResolvers.map(ip=>"nameserver "+ip).join("\n")+"\n",{mode:0o644});
+   process.env.ASTRIX_WORKLOAD_RESOLV_CONF=resolver;
    process.env.ASTRIX_WORKLOAD_NETWORK=network;
    await startWorkload(source);
    const egress=await awaitExit(),out=await workloadLogs(id);
