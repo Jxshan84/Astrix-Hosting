@@ -7,7 +7,7 @@ function patch(p,fn){const original=read(p),next=fn(original);if(next!==original
 function exact(s,a,b){if(!s.includes(a))throw Error("Missing conversion anchor: "+a);return s.replace(a,()=>b);}
 patch("src/routes/workspace.ts",s=>exact(s,'  const lesson = lessons.find(item => item.id === req.params.lessonId && (item.audience === "member" || isStaff(userId)));','  const staff = isStaff(userId);\n  const lesson = lessons.find(item => item.id === req.params.lessonId && (item.audience === "member" || staff));'));
 patch("src/routes/tickets.ts",s=>exact(s,"  return res.json({tickets,staff:candidates.filter(x=>authorizedStaff(x.id))});","  const eligible = await Promise.all(candidates.map(async x=>({candidate:x,allowed:await authorizedStaff(x.id)})));\n  return res.json({tickets,staff:eligible.filter(x=>x.allowed).map(x=>x.candidate)});"));
-patch("src/routes/security.test.ts",s=>exact(s,'assert.throws(() => auditMutation.run(), /append-only/);','await assert.rejects(async () => auditMutation.run(), /append-only|immutable/);'));
+patch("src/routes/security.test.ts",s=>exact(s.replace('import { db as database } from "../db/database.js";','import { db } from "../db/database.js";').replace("const db: Database.Database = database;",""),'assert.throws(() => auditMutation.run(), /append-only/);','await assert.rejects(async () => auditMutation.run(), /append-only|immutable/);'));
 patch("src/services/consoleService.ts",s=>s.replace("authorize: () => boolean =","authorize: () => boolean | Promise<boolean> =").replace("function checkAccess()","async function checkAccess()").replace("if (authorize())","if (await authorize())").replace('ws.on("message", (message) => {','ws.on("message", async (message) => {').replace("if (!checkAccess())","if (!await checkAccess())"));
 patch("src/db/persistence.test.ts",s=>s.replaceAll("./src/db/database.ts","./src/db/sqlite.ts"));
 const config=ts.readConfigFile("tsconfig.json",ts.sys.readFile);
@@ -72,7 +72,7 @@ for(const f of files){
         if(!keyword)throw Error("Cannot locate function keyword");
         start=keyword.getStart(f);
       }else if(ts.isMethodDeclaration(fn))start=fn.name.getStart(f);
-      add(start,start,"async ");
+      add(start,start," async ");
       if(fn.type)add(fn.type.getStart(f),fn.type.end,"Promise<"+fn.type.getText(f)+">");
     }
     // Synchronous array predicates cannot be made async; flag them for manual correction.

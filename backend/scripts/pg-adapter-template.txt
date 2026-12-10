@@ -96,6 +96,7 @@ export function postgresSql(sql:string, insertId=false) {
   const ignore=/^INSERT\s+OR\s+IGNORE\s+INTO\b/i.test(text);
   if(ignore)text=text.replace(/^INSERT\s+OR\s+IGNORE\s+INTO\b/i,"INSERT INTO")+" ON CONFLICT DO NOTHING";
   text=text.replace(/json_extract\(bo\.payload_json,\s*'\$\.announcementId'\)/g,"(bo.payload_json::jsonb ->> 'announcementId')::bigint");
+  text=text.replace(/\binstr\s*\(/gi,"strpos(");
   text=text.replace(/MAX\(last_event,\s*excluded\.last_event\)/gi,"GREATEST(ticket_reads.last_event,excluded.last_event)");
   text=text.replace(/WHEN bucket=excluded\.bucket THEN count\+1/g,"WHEN support_rate_windows.bucket=excluded.bucket THEN support_rate_windows.count+1");
   const table=/^INSERT\s+INTO\s+([a-z_][a-z_0-9]*)\b/i.exec(text)?.[1].toLowerCase();
@@ -130,7 +131,12 @@ async function operation(sql:string,params:unknown[],mode:Mode):Promise<any> {
   const translated=postgresSql(sql,mode==="run");
   if(translated.parameters!==params.length)throw Error("Database parameter count mismatch");
   const execute=async(client:PoolClient|Pool)=>{
-    const result=await client.query(translated.text,values(params));
+    let result;
+    try { result=await client.query(translated.text,values(params)); }
+    catch(error){
+      const code=typeof error==="object"&&error&&"code" in error?String(error.code):"DB_ERROR";
+      throw Object.assign(new Error(code==="23514"?"Database constraint or immutable record violation":code==="23505"?"Database unique constraint violation":"Database operation failed"),{code});
+    }
     if(mode==="get")return result.rows[0];
     if(mode==="all")return result.rows;
     return {changes:result.rowCount??0,lastInsertRowid:result.rows[0]?.id??0};
