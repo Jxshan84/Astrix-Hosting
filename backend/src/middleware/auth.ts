@@ -167,6 +167,7 @@ export function rateLimitUserAction(action: string) {
     if (!req.userId) {
       return res.status(401).json({ error: "Authentication required." });
     }
+    const userId=req.userId;
     const allowed=await db.transaction(async()=>{
       const settings = (await db.prepare(`
         SELECT automation_enabled, spam_threshold_per_minute
@@ -174,7 +175,7 @@ export function rateLimitUserAction(action: string) {
       `).get()) as { automation_enabled: number; spam_threshold_per_minute: number } | undefined;
       if (!settings?.automation_enabled) return true;
       if (
-        (await db.prepare("SELECT 1 FROM security_exemptions WHERE user_id = ?").get(req.userId))
+        (await db.prepare("SELECT 1 FROM security_exemptions WHERE user_id = ?").get(userId))
       ) return true;
   
       const now = new Date();
@@ -191,10 +192,10 @@ export function rateLimitUserAction(action: string) {
             WHEN user_action_windows.window_started_at <= ? THEN excluded.window_started_at
             ELSE user_action_windows.window_started_at
           END
-      `).run(req.userId, action, now.toISOString(), windowStartedAt, windowStartedAt));
+      `).run(userId, action, now.toISOString(), windowStartedAt, windowStartedAt));
       const record = (await db.prepare(`
         SELECT action_count FROM user_action_windows WHERE user_id = ? AND action = ?
-      `).get(req.userId, action)) as { action_count: number };
+      `).get(userId, action)) as { action_count: number };
       if (record.action_count > settings.spam_threshold_per_minute) {
         if (record.action_count === settings.spam_threshold_per_minute + 1) {
           const incident = (await db.prepare(`
@@ -202,11 +203,11 @@ export function rateLimitUserAction(action: string) {
               (incident_type, actor_user_id, evidence_ref, action_taken, created_at)
             VALUES ('repeated_action', ?, ?, 'temporary_rate_limit', ?)
           `).run(
-            req.userId,
-            `user-action:${action}:${req.userId}`,
+            userId,
+            `user-action:${action}:${userId}`,
             now.toISOString()
           ));
-          (await recordAudit("security.action_rate_limited", req.userId, req.userId, {
+          (await recordAudit("security.action_rate_limited", userId, userId, {
             action,
             incidentId: Number(incident.lastInsertRowid),
           }));
