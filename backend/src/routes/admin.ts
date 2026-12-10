@@ -175,6 +175,7 @@ router.get("/allocations", requireOwner, async (_req, res) => {
 });
 
 router.delete("/allocations/:serverId", requireOwner, async (req: AuthRequest, res) => {
+  if (process.env.ASTRIX_HOSTING_DISABLED === "1") return res.status(503).json({error:"Cannot reconcile allocations while bot hosting infrastructure is disabled."});
   const serverId = typeof req.params.serverId === "string" ? req.params.serverId : "";
   const staleBefore = new Date(Date.now() - 15 * 60_000).toISOString();
   const reservation = db.prepare(`

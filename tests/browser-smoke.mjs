@@ -38,6 +38,16 @@ try{
   await page.waitForURL("**/dashboard",{timeout:30000});
   const identity=await member.request.get(base+"/api/auth/me");
   assert.equal(identity.status(),200,"Registration cookie survived proxy");
+  assert.equal((await fetch(backend+"/health/api")).status,200);
+  const readiness=await fetch(backend+"/health/ready");
+  assert.equal(readiness.status,200);
+  assert.equal((await readiness.json()).provider.disabled,true);
+  const catalog=await member.request.get(base+"/api/servers/catalog");
+  assert.equal(catalog.status(),200);
+  assert.equal((await catalog.json()).provider.connected,false);
+  assert.equal((await member.request.get(base+"/api/servers")).status(),200);
+  assert.equal((await member.request.post(base+"/api/servers",{data:{name:"Must not provision",type:"node"}})).status(),503);
+  console.log("PASS: API-only health, read-only server catalog and disabled workload creation");
   await page.goto(base+"/login");
   await page.getByPlaceholder("Email address").fill("ci_member@example.test");
   await page.getByPlaceholder("Password",{exact:true}).fill(password);

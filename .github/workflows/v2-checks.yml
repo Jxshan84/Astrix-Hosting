@@ -100,6 +100,7 @@ jobs:
           NEXT_PUBLIC_BACKEND_URL: http://127.0.0.1:4000
           NEXT_TELEMETRY_DISABLED: '1'
           NODE_ENV: development
+          ASTRIX_HOSTING_DISABLED: '1'
           ASTRIX_CI_LOOPBACK: "1"
           PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/astrix-browser/node_modules/playwright/index.mjs
         run: |
@@ -195,6 +196,11 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci && npm run build
+        working-directory: backend
       - run: python3 backend/scripts/test_sqlite_to_postgres.py
         env:
           PGHOST: 127.0.0.1
@@ -203,3 +209,17 @@ jobs:
           PGUSER: astrix_ci
           PGPASSWORD: fixture-only-password
           PGSSLMODE: disable
+      - name: Import complete migrated Astrix schema into disposable PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGDATABASE: astrix_ci
+          PGUSER: astrix_ci
+          PGPASSWORD: fixture-only-password
+          PGSSLMODE: disable
+          DATABASE_PATH: ${{ runner.temp }}/astrix-postgres-fixture.db
+        run: |
+          node -e 'const {db}=require("./backend/dist/db/database.js"); db.close();'
+          python3 backend/scripts/sqlite_to_postgres.py "$DATABASE_PATH" --schema astrix_full_fixture
+          test "$(psql -X -At -c "SELECT count(*) FROM astrix_full_fixture._source_schema WHERE object_type = 'table'")" -ge 20
+          echo "PASS: complete application schema staging import"

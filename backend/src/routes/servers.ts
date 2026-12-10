@@ -163,7 +163,7 @@ router.get("/", async (req: AuthRequest, res) => {
 
     const servers = await Promise.all(
       rows.map(async (server) => {
-        const docker = await provider.status(server.id);
+        const docker = process.env.ASTRIX_HOSTING_DISABLED === "1" ? {status:"unavailable"} : await provider.status(server.id);
         const stats =
           docker.status === "running" ? await provider.stats(server.id) : null;
 

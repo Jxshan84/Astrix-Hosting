@@ -29,6 +29,7 @@ export const DOCKER_RUNTIMES = [
 export type DockerRuntimeId = (typeof DOCKER_RUNTIMES)[number]["id"];
 
 export async function checkDockerConnection() {
+  if (process.env.ASTRIX_HOSTING_DISABLED === "1") throw new Error("Bot hosting infrastructure is disabled.");
   const { stdout } = await execFileAsync("docker", [
     "info",
     "--format",

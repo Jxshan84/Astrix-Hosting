@@ -118,6 +118,7 @@ app.get("/health/api", (_req, res) => {
 app.get("/health/ready", async (_req, res) => {
   try {
     db.prepare("SELECT 1").get();
+    if (process.env.ASTRIX_HOSTING_DISABLED === "1") return res.json({ok:true,status:"ready",service:"Astrix Hosting API",provider:{id:"docker",connected:false,disabled:true}});
     const provider = await checkDockerConnection();
     return res.json({
       ok: true,
