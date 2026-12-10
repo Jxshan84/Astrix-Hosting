@@ -5,10 +5,12 @@ import type SQLite from "better-sqlite3";
 
 const connection = process.env.DATABASE_URL?.trim();
 const production = process.env.NODE_ENV === "production";
+if(production&&process.env.RENDER==="true"&&!connection)throw Error("Render production requires DATABASE_URL; refusing ephemeral SQLite fallback.");
 export const databaseEngine = connection ? "postgresql" : "sqlite";
 const sqlite: SQLite.Database | undefined = connection ? undefined : require("./sqlite.js").db;
 const lockKey = 1095980114;
-const schema = "astrix_app";
+const schema = process.env.ASTRIX_DATABASE_SCHEMA?.trim() || "astrix_app";
+if(!/^astrix_[a-z0-9_]{1,40}$/.test(schema))throw Error("Invalid private PostgreSQL schema name");
 const identities = new Set(["users","tickets","ticket_messages","support_staff","announcements","staff_chat_messages","announcement_deliveries","notifications","account_restrictions","appeal_attachments","security_incidents","bot_outbox","ticket_events"]);
 const expectedTables = "support_staff site_settings announcements users tickets ticket_messages servers workspace_progress staff_chat_messages staff_profiles billing_coupons billing_orders workload_credentials workload_state workload_alerts schema_migrations staff_permissions audit_log announcement_deliveries notifications account_restrictions appeals appeal_attachments security_settings user_action_windows security_exemptions security_incidents login_attempts bot_outbox plan_limits server_allocations welcome_campaign welcome_reward_claims ticket_attachments ticket_events ticket_reads support_rate_windows".split(" ");
 
@@ -43,7 +45,7 @@ function createPool() {
     ssl:local ? false : {rejectUnauthorized:true},
     max:5, idleTimeoutMillis:30000, connectionTimeoutMillis:15000,
     statement_timeout:20000, idle_in_transaction_session_timeout:30000,
-    options:"-c search_path=astrix_app,pg_catalog",
+    options:"-c search_path="+schema+",pg_catalog",
     application_name:"astrix-api"
   });
   pool.on("error",()=>console.error("Idle PostgreSQL connection failed."));
@@ -76,6 +78,15 @@ export function initializeDatabase():Promise<void> {
       const found=await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_type='BASE TABLE'",[schema]);
       const names=new Set(found.rows.map(row=>row.table_name));
       if(!expectedTables.every(name=>names.has(name))) throw Error("Astrix PostgreSQL schema is incomplete");
+      const triggerRows=await client.query("SELECT t.tgname FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')",[schema]);
+      const triggers=new Set(triggerRows.rows.map(row=>row.tgname));
+      for(const name of ["audit_log_no_update","audit_log_no_delete","security_incident_evidence_immutable","security_incident_no_delete","clear_revoked_support_assignments"]){if(!triggers.has(name))throw Error("Required PostgreSQL security trigger is missing or disabled");}
+      if(production){
+        const owner=process.env.OWNER_USER_ID?.trim()||"";
+        if(!/^[1-9]\d*$/.test(owner)||!Number.isSafeInteger(Number(owner)))throw Error("Production owner identity must be explicitly verified before launch");
+        const ownerRow=await client.query("SELECT id FROM users WHERE id=$1",[owner]);
+        if(ownerRow.rowCount!==1)throw Error("Configured production owner does not exist; refusing first-registration owner takeover");
+      }
       const now=new Date().toISOString();
       await client.query("INSERT INTO site_settings(id,support_enabled,work_start,work_end,timezone) VALUES (1,1,'09:00','21:00','Asia/Kolkata') ON CONFLICT DO NOTHING");
       await client.query("INSERT INTO security_settings(id,updated_at) VALUES (1,$1) ON CONFLICT DO NOTHING",[now]);

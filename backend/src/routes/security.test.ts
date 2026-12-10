@@ -273,6 +273,9 @@ test("internal support protects private requests, staff notes, assignments and p
     assert.equal((await request(path+"/assignment",1,{method:"PATCH",body:{userId:4}})).response.status,400);
     (await db.prepare("INSERT OR IGNORE INTO staff_permissions(user_id,permission,granted_by,created_at) VALUES (2,'support_review',1,?)").run(new Date().toISOString()));
     assert.equal((await request(path+"/assignment",1,{method:"PATCH",body:{userId:2}})).response.status,200);
+    const searched=await request("/api/tickets/staff/queue?q=TEST%20SUPPORT",2);
+    assert.equal(searched.response.status,200);
+    assert.ok((searched.data.tickets as {ticket_code:string}[]).some(ticket=>ticket.ticket_code===code));
     assert.equal((await request(path+"/notes",2,{method:"POST",body:{message:"staff-only investigation"}})).response.status,201);
     assert.equal((await request(path+"/messages",2,{method:"POST",body:{message:"Support response"}})).response.status,201);
     const own=await request(path,3);assert.equal(own.response.status,200);

@@ -18,6 +18,14 @@ test("production database refuses in-memory and relative database paths",()=>{
     assert.match(result.stderr,/Production DATABASE_PATH must be an explicit absolute file path/);
   }
 });
+test("Render production refuses to start without persistent PostgreSQL configuration",()=>{
+  const result=spawnSync(process.execPath,["--import","tsx","-e",'require("./src/db/database.ts")'],{
+    cwd:process.cwd(),encoding:"utf8",timeout:20000,
+    env:{...process.env,NODE_ENV:"production",RENDER:"true",DATABASE_URL:"",DATABASE_PATH:"/tmp/astrix-must-not-create.db"}
+  });
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/Render production requires DATABASE_URL/);
+});
 test("V2 database preserves chat, academy, billing and crash history across independent processes",()=>{
   const dir=mkdtempSync(join(tmpdir(),"astrix-persistence-"));
   const path=join(dir,"test.db");
