@@ -3,6 +3,10 @@ import path from "node:path";
 import { runMigrations } from "./migrations.js";
 import { migrateSupport } from "./supportSchema.js";
 
+// Do not silently write customer data to ephemeral SQLite when a PostgreSQL URL is supplied.
+if (process.env.DATABASE_URL?.trim()) {
+  throw new Error("PostgreSQL application cutover is not yet implemented. Refusing SQLite fallback.");
+}
 const configuredDatabasePath = process.env.DATABASE_PATH?.trim();
 if (process.env.NODE_ENV === "production" && (!configuredDatabasePath || configuredDatabasePath === ":memory:" || !path.isAbsolute(configuredDatabasePath))) {
   throw new Error("Production DATABASE_PATH must be an explicit absolute file path on persistent storage.");

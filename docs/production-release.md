@@ -29,3 +29,11 @@ After backend build, `node dist/backup-cli.js /absolute/source.db /absolute/new-
 ## Isolated workload DNS
 
 Docker's embedded DNS does not work inside the gVisor userspace network stack on custom bridges (see https://gvisor.dev/docs/user_guide/faq/). A named egress network now requires `ASTRIX_WORKLOAD_RESOLV_CONF`, an absolute operator-managed resolver file containing one to three non-loopback nameserver IP lines. It must be available on both the API and Docker host at the same path and must not be writable by workload users. Mounting it read-only preserves sandbox isolation. The default `none` network never mounts a resolver. Do not use host networking or configure arbitrary customer-controlled resolver paths. The production network, DNS egress policy, and tenant isolation still require verification.
+
+## Free managed PostgreSQL migration (in progress)
+
+Neon is the preferred free-tier database. A native asynchronous PostgreSQL repository is still required for the API. The current application uses synchronous SQLite statements, transactions, triggers, and migrations; a DATABASE_URL alone is not sufficient. Startup explicitly rejects DATABASE_URL instead of silently falling back to ephemeral SQLite.
+
+The new backend/scripts/sqlite_to_postgres.py imports an offline SQLite backup into a NEW private PostgreSQL staging schema using standard libpq environment configuration and verified TLS for remote hosts. It never overwrites an existing schema and validates source integrity and row counts. Original DDL and SQLite identity sequence high-water marks are retained. This is a relational staging import, not the final application schema: foreign keys, default values, unique/partial indexes, triggers, permissions and transaction semantics must be implemented and tested in native PostgreSQL before switching the service. No production export has been obtained. Never point the script at a live database without an independently verified backup and explicit cutover plan.
+
+For website-only hosting, ASTRIX_HOSTING_DISABLED=1 disables customer server mutations, workload/console APIs, console WebSocket upgrades, and Docker monitoring; staff chat remains available. /health/api checks database readiness without requiring Docker. Keep the existing Render service on its current revision until production data can be recovered safely.

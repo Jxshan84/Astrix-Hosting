@@ -91,6 +91,7 @@ app.get("/health", (_req, res) => {
 let providerProbe: Promise<string> | undefined;
 let providerProbeUntil = 0;
 function cachedProviderStatus() {
+  if (process.env.ASTRIX_HOSTING_DISABLED === "1") return Promise.resolve("unavailable");
   if (!providerProbe || Date.now() >= providerProbeUntil) {
     providerProbeUntil = Date.now() + 15000;
     providerProbe = checkDockerConnection().then(() => "connected", () => "unavailable");
@@ -106,6 +107,12 @@ app.get("/api/status", async (_req, res) => {
   } catch {
     return res.status(503).json({ api: "degraded", database: "unavailable", hosting: "unknown" });
   }
+});
+
+app.get("/health/api", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  try { db.prepare("SELECT 1").get(); return res.json({ok:true, status:"ready"}); }
+  catch { return res.status(503).json({ok:false, status:"not_ready"}); }
 });
 
 app.get("/health/ready", async (_req, res) => {
@@ -150,15 +157,19 @@ app.use("/api/tickets", ticketsRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/auth", discordRouter);
-app.use("/api/servers", serversRouter);
-app.use("/api/console", consoleRouter);
+const hostingDisabled = process.env.ASTRIX_HOSTING_DISABLED === "1";
+app.use("/api/servers", (req, res, next) => {
+  if (hostingDisabled && !(req.method === "GET" && ["/", "/catalog"].includes(req.path))) return res.status(503).json({error:"Bot hosting infrastructure is not enabled."});
+  next();
+}, serversRouter);
+app.use("/api/console", (_req, res, next) => { if (hostingDisabled) return res.status(503).json({error:"Bot hosting infrastructure is not enabled."}); next(); }, consoleRouter);
 app.use("/api/premium", premiumSyncRouter);
 app.use("/api/appeals", appealsRouter);
 app.use("/api/announcements", announcementsRouter);
 app.use("/api/bot", botRouter);
 app.use("/api/welcome", welcomeRouter);
 app.use("/api/workspace", workspaceRouter);
-app.use("/api/workloads", workloadsRouter);
+app.use("/api/workloads", (_req, res, next) => { if (hostingDisabled) return res.status(503).json({error:"Bot hosting infrastructure is not enabled."}); next(); }, workloadsRouter);
 app.use("/api/billing", billingRouter);
 
 app.use("/api", (_req, res) => {
@@ -192,7 +203,7 @@ server.on("upgrade", (request, socket, head) => {
   const match = url.pathname.match(/^\/ws\/console\/([^/]+)$/);
 
   const staffChat = url.pathname === "/ws/staff-chat";
-  if (!match && !staffChat) {
+  if ((!match && !staffChat) || (hostingDisabled && !staffChat)) {
     socket.destroy();
     return;
   }
@@ -259,8 +270,8 @@ server.on("upgrade", (request, socket, head) => {
   }
 });
 
-const stopOverloadMonitor = startOverloadMonitor();
-const stopWorkloadMonitor = startWorkloadMonitor();
+const stopOverloadMonitor = hostingDisabled ? () => {} : startOverloadMonitor();
+const stopWorkloadMonitor = hostingDisabled ? () => {} : startWorkloadMonitor();
 
 server.listen(port, host, () => {
   console.log(`Astrix Hosting Support API running on ${host}:${port}`);

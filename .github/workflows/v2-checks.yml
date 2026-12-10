@@ -172,3 +172,34 @@ jobs:
             }catch{console.log("Production public "+path+" unavailable from CI");}
           }
           JS
+
+  postgres-import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: astrix_ci
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: astrix_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U astrix_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: python3 backend/scripts/test_sqlite_to_postgres.py
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGDATABASE: astrix_ci
+          PGUSER: astrix_ci
+          PGPASSWORD: fixture-only-password
+          PGSSLMODE: disable
