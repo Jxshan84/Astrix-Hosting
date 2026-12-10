@@ -48,7 +48,7 @@ let again=true;
 while(again){
   again=false;
   for(const c of calls){
-    if(dbCalls.has(c))continue;
+    if(dbCalls.has(c)||ts.isVoidExpression(c.parent))continue;
     const signature=checker.getResolvedSignature(c);
     const target=signature?.declaration;
     const bySymbol=declarationFunction(symbol(ts.isPropertyAccessExpression(c.expression)?c.expression.name:c.expression));
