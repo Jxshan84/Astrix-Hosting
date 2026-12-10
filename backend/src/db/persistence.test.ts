@@ -13,7 +13,7 @@ function child(databasePath:string, script:string) {
 }
 test("production database refuses in-memory and relative database paths",()=>{
   for(const path of [":memory:","relative.db",""]){
-    const result=child(path,'require("./src/db/database.ts")');
+    const result=child(path,'require("./src/db/sqlite.ts")');
     assert.notEqual(result.status,0);
     assert.match(result.stderr,/Production DATABASE_PATH must be an explicit absolute file path/);
   }
@@ -23,7 +23,7 @@ test("V2 database preserves chat, academy, billing and crash history across inde
   const path=join(dir,"test.db");
   try{
     const write=child(path,`
-      const {db}=require("./src/db/database.ts");
+      const {db}=require("./src/db/sqlite.ts");
       const now=new Date().toISOString();
       db.prepare("INSERT INTO users(email,username,password_hash,created_at,updated_at) VALUES ('persistent@example.test','persistent','test',?,?)").run(now,now);
       db.prepare("INSERT INTO servers(id,owner_user_id,name,type,container_name,created_at) VALUES ('persist-server',1,'Test','node','astrix-persist-server',?)").run(now);
@@ -37,7 +37,7 @@ test("V2 database preserves chat, academy, billing and crash history across inde
     assert.equal(write.status,0,write.stderr);
     const read=child(path,`
       const assert=require("node:assert/strict");
-      const {db}=require("./src/db/database.ts");
+      const {db}=require("./src/db/sqlite.ts");
       assert.equal(db.prepare("SELECT lesson_id FROM workspace_progress").get().lesson_id,"member-start");
       assert.equal(db.prepare("SELECT message FROM staff_chat_messages").get().message,"persisted");
       assert.equal(db.prepare("SELECT amount FROM billing_orders").get().amount,4410);

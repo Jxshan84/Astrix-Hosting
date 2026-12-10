@@ -27,14 +27,14 @@ export function isOwner(userId: number | undefined) {
   return userId !== undefined && userId === configuredOwnerId();
 }
 
-export function userPermissions(userId: number) {
-  return db
+export  async function userPermissions(userId: number) {
+  return (await db
     .prepare("SELECT permission FROM staff_permissions WHERE user_id = ?")
-    .all(userId)
+    .all(userId))
     .map((row) => (row as { permission: StaffPermission }).permission);
 }
 
-export function requireAuth(
+export  async function requireAuth(
   req: AuthRequest,
   res: Response,
   next: NextFunction
@@ -62,9 +62,9 @@ export function requireAuth(
     });
   }
 
-  const user = db
+  const user = (await db
     .prepare("SELECT id, role, plan FROM users WHERE id = ?")
-    .get(payload.userId) as
+    .get(payload.userId)) as
     | { id: number; role: string; plan: string }
     | undefined;
 
@@ -80,7 +80,7 @@ export function requireAuth(
   next();
 }
 
-export function requireOwner(req: AuthRequest, res: Response, next: NextFunction) {
+export  async function requireOwner(req: AuthRequest, res: Response, next: NextFunction) {
   if (!req.userId) {
     return res.status(401).json({ error: "Authentication required." });
   }
@@ -91,10 +91,10 @@ export function requireOwner(req: AuthRequest, res: Response, next: NextFunction
   }
 
   if (!isOwner(req.userId)) {
-    recordAudit("authorization.owner_denied", req.userId, null, {
+    (await recordAudit("authorization.owner_denied", req.userId, null, {
       method: req.method,
       path: req.path,
-    });
+    }));
     console.warn("Owner-only request denied for authenticated account.");
     return res.status(403).json({ error: "Owner access required." });
   }
@@ -103,28 +103,28 @@ export function requireOwner(req: AuthRequest, res: Response, next: NextFunction
 }
 
 export function requirePermission(permission: StaffPermission) {
-  return (req: AuthRequest, res: Response, next: NextFunction) => {
+  return  async (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.userId) {
       return res.status(401).json({ error: "Authentication required." });
     }
     if (isOwner(req.userId)) return next();
 
-    const granted = db
+    const granted = (await db
       .prepare("SELECT 1 FROM staff_permissions WHERE user_id = ? AND permission = ?")
-      .get(req.userId, permission);
+      .get(req.userId, permission));
     if (!granted) {
-      recordAudit("authorization.permission_denied", req.userId, null, {
+      (await recordAudit("authorization.permission_denied", req.userId, null, {
         permission,
         method: req.method,
         path: req.path,
-      });
+      }));
       return res.status(403).json({ error: "You do not have permission to perform this action." });
     }
     return next();
   };
 }
 
-export function requireUnrestrictedAccount(
+export  async function requireUnrestrictedAccount(
   req: AuthRequest,
   res: Response,
   next: NextFunction
@@ -133,14 +133,14 @@ export function requireUnrestrictedAccount(
     return res.status(401).json({ error: "Authentication required." });
   }
   const now = new Date().toISOString();
-  const restriction = db.prepare(`
+  const restriction = (await db.prepare(`
     SELECT id, restriction_type, reason, expires_at
     FROM account_restrictions
     WHERE user_id = ? AND revoked_at IS NULL
       AND (restriction_type = 'permanent' OR expires_at > ?)
     ORDER BY created_at DESC
     LIMIT 1
-  `).get(req.userId, now) as {
+  `).get(req.userId, now)) as {
     id: number;
     restriction_type: "temporary" | "permanent";
     reason: string;
@@ -163,22 +163,22 @@ export function requireUnrestrictedAccount(
 }
 
 export function rateLimitUserAction(action: string) {
-  return (req: AuthRequest, res: Response, next: NextFunction) => {
+  return  async (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.userId) {
       return res.status(401).json({ error: "Authentication required." });
     }
-    const settings = db.prepare(`
+    const settings = (await db.prepare(`
       SELECT automation_enabled, spam_threshold_per_minute
       FROM security_settings WHERE id = 1
-    `).get() as { automation_enabled: number; spam_threshold_per_minute: number } | undefined;
+    `).get()) as { automation_enabled: number; spam_threshold_per_minute: number } | undefined;
     if (!settings?.automation_enabled) return next();
     if (
-      db.prepare("SELECT 1 FROM security_exemptions WHERE user_id = ?").get(req.userId)
+      (await db.prepare("SELECT 1 FROM security_exemptions WHERE user_id = ?").get(req.userId))
     ) return next();
 
     const now = new Date();
     const windowStartedAt = new Date(now.getTime() - 60_000).toISOString();
-    db.prepare(`
+    (await db.prepare(`
       INSERT INTO user_action_windows (user_id, action, action_count, window_started_at)
       VALUES (?, ?, 1, ?)
       ON CONFLICT(user_id, action) DO UPDATE SET
@@ -190,13 +190,13 @@ export function rateLimitUserAction(action: string) {
           WHEN user_action_windows.window_started_at <= ? THEN excluded.window_started_at
           ELSE user_action_windows.window_started_at
         END
-    `).run(req.userId, action, now.toISOString(), windowStartedAt, windowStartedAt);
-    const record = db.prepare(`
+    `).run(req.userId, action, now.toISOString(), windowStartedAt, windowStartedAt));
+    const record = (await db.prepare(`
       SELECT action_count FROM user_action_windows WHERE user_id = ? AND action = ?
-    `).get(req.userId, action) as { action_count: number };
+    `).get(req.userId, action)) as { action_count: number };
     if (record.action_count > settings.spam_threshold_per_minute) {
       if (record.action_count === settings.spam_threshold_per_minute + 1) {
-        const incident = db.prepare(`
+        const incident = (await db.prepare(`
           INSERT INTO security_incidents
             (incident_type, actor_user_id, evidence_ref, action_taken, created_at)
           VALUES ('repeated_action', ?, ?, 'temporary_rate_limit', ?)
@@ -204,11 +204,11 @@ export function rateLimitUserAction(action: string) {
           req.userId,
           `user-action:${action}:${req.userId}`,
           now.toISOString()
-        );
-        recordAudit("security.action_rate_limited", req.userId, req.userId, {
+        ));
+        (await recordAudit("security.action_rate_limited", req.userId, req.userId, {
           action,
           incidentId: Number(incident.lastInsertRowid),
-        });
+        }));
       }
       return res.status(429).json({ error: "Too many requests. Please wait before trying again." });
     }

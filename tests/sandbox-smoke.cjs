@@ -15,8 +15,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function awaitExit(){for(let i=0;i<30;i++){const data=await readWorkload(id,false);if(data.state&&!data.state.running)return data;await sleep(1000);}throw Error("Workload did not exit");}
 async function main(){
  const now=new Date().toISOString();
- db.prepare("INSERT INTO users(id,email,username,password_hash,plan,role,created_at,updated_at) VALUES (1,'ci@example.test','ci','fixture','free','user',?,?)").run(now,now);
- db.prepare("INSERT INTO servers(id,owner_user_id,name,type,container_name,created_at) VALUES (?,1,'CI bot','node',?,?)").run(id,"astrix-"+id,now);
+ await db.prepare("INSERT INTO users(id,email,username,password_hash,plan,role,created_at,updated_at) VALUES (1,'ci@example.test','ci','fixture','free','user',?,?)").run(now,now);
+ await db.prepare("INSERT INTO servers(id,owner_user_id,name,type,container_name,created_at) VALUES (?,1,'CI bot','node',?,?)").run(id,"astrix-"+id,now);
  const source={id,type:"node",allocated_memory_mb:512,allocated_cpu_cores:1};
  try{
    await createServer(id,"node",{memoryMb:512,cpuCores:1,maxServers:1});
@@ -44,7 +44,7 @@ async function main(){
    console.log("PASS: real isolated process, no-network isolation, token injection/redaction and persisted crash notification");
    assert.ok(!logs.includes(token)&&logs.includes("[REDACTED BOT TOKEN]"));
    assert.ok(isolated.alerts.length);
-   assert.ok(db.prepare("SELECT 1 FROM notifications WHERE user_id=1 AND title='Application crashed'").get());
+   assert.ok(await db.prepare("SELECT 1 FROM notifications WHERE user_id=1 AND title='Application crashed'").get());
    const hostResolvers=readFileSync(existsSync("/run/systemd/resolve/resolv.conf")?"/run/systemd/resolve/resolv.conf":"/etc/resolv.conf","utf8").split(/\r?\n/).map(l=>/^nameserver\s+(\S+)$/.exec(l.trim())?.[1]).filter(ip=>ip&&isIP(ip)===4&&!/^(127\.|0\.)/.test(ip)).slice(0,3);
    assert.ok(hostResolvers.length,"CI host has no reachable resolver configuration");
    const resolver=path.join(dir,"resolv.conf");

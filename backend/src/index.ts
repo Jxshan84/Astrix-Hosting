@@ -26,7 +26,7 @@ import { startWorkloadMonitor } from "./services/workload.js";
 import { attachConsole } from "./services/consoleService.js";
 import { attachStaffChat, canUseStaffChat } from "./services/staffChat.js";
 import { startOverloadMonitor } from "./services/overloadService.js";
-import { db } from "./db/database.js";
+import { db, databaseEngine } from "./db/database.js";
 import { checkDockerConnection } from "./services/dockerService.js";
 
 const app = express();
@@ -101,7 +101,7 @@ function cachedProviderStatus() {
 app.get("/api/status", async (_req, res) => {
   res.set("Cache-Control", "no-store");
   try {
-    db.prepare("SELECT 1").get();
+    (await db.prepare("SELECT 1").get());
     const hosting = await cachedProviderStatus();
     return res.json({ api: "operational", database: "reachable", hosting });
   } catch {
@@ -109,15 +109,15 @@ app.get("/api/status", async (_req, res) => {
   }
 });
 
-app.get("/health/api", (_req, res) => {
+app.get("/health/api",  async (_req, res) => {
   res.set("Cache-Control", "no-store");
-  try { db.prepare("SELECT 1").get(); return res.json({ok:true, status:"ready"}); }
+  try { (await db.prepare("SELECT 1").get()); return res.json({ok:true, status:"ready", databaseEngine}); }
   catch { return res.status(503).json({ok:false, status:"not_ready"}); }
 });
 
 app.get("/health/ready", async (_req, res) => {
   try {
-    db.prepare("SELECT 1").get();
+    (await db.prepare("SELECT 1").get());
     if (process.env.ASTRIX_HOSTING_DISABLED === "1") return res.json({ok:true,status:"ready",service:"Astrix Hosting API",provider:{id:"docker",connected:false,disabled:true}});
     const provider = await checkDockerConnection();
     return res.json({
@@ -196,7 +196,7 @@ const server = createServer(app);
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
 
-server.on("upgrade", (request, socket, head) => {
+server.on("upgrade",  async (request, socket, head) => {
   let url: URL;
   try { url = new URL(request.url || "/", "http://localhost"); }
   catch { socket.destroy(); return; }
@@ -226,11 +226,11 @@ server.on("upgrade", (request, socket, head) => {
     };
 
     if (staffChat) {
-      if (payload.type !== "staff-chat" || !Number.isSafeInteger(payload.userId) || !payload.userId || !canUseStaffChat(payload.userId)) {
+      if (payload.type !== "staff-chat" || !Number.isSafeInteger(payload.userId) || !payload.userId || !(await canUseStaffChat(payload.userId))) {
         socket.destroy(); return;
       }
       const userId = payload.userId;
-      wss.handleUpgrade(request, socket, head, ws => attachStaffChat(ws, userId));
+      wss.handleUpgrade(request, socket, head, ws => { void attachStaffChat(ws,userId).catch(()=>ws.close(1011,"Chat unavailable")); });
       return;
     }
 
@@ -243,16 +243,16 @@ server.on("upgrade", (request, socket, head) => {
       return;
     }
 
-    const ownedServer = db
+    const ownedServer = (await db
       .prepare("SELECT id FROM servers WHERE id = ? AND owner_user_id = ?")
-      .get(serverId, payload.userId);
+      .get(serverId, payload.userId));
 
-    const activeRestriction = db.prepare(`
+    const activeRestriction = (await db.prepare(`
       SELECT 1 FROM account_restrictions
       WHERE user_id = ? AND revoked_at IS NULL
         AND (restriction_type = 'permanent' OR expires_at > ?)
       LIMIT 1
-    `).get(payload.userId, new Date().toISOString());
+    `).get(payload.userId, new Date().toISOString()));
 
     if (!ownedServer || activeRestriction || !serverId) {
       socket.destroy();
@@ -260,10 +260,10 @@ server.on("upgrade", (request, socket, head) => {
     }
 
     wss.handleUpgrade(request, socket, head, (ws) => {
-      attachConsole(ws, `astrix-${serverId}`, () => Boolean(
-        db.prepare("SELECT 1 FROM servers WHERE id = ? AND owner_user_id = ?").get(serverId, payload.userId)
-        && !db.prepare(`SELECT 1 FROM account_restrictions WHERE user_id = ? AND revoked_at IS NULL
-          AND (restriction_type = 'permanent' OR expires_at > ?) LIMIT 1`).get(payload.userId, new Date().toISOString())
+      attachConsole(ws, `astrix-${serverId}`,  async () => Boolean(
+        (await db.prepare("SELECT 1 FROM servers WHERE id = ? AND owner_user_id = ?").get(serverId, payload.userId))
+        && !(await db.prepare(`SELECT 1 FROM account_restrictions WHERE user_id = ? AND revoked_at IS NULL
+          AND (restriction_type = 'permanent' OR expires_at > ?) LIMIT 1`).get(payload.userId, new Date().toISOString()))
       ));
     });
   } catch {
@@ -271,13 +271,13 @@ server.on("upgrade", (request, socket, head) => {
   }
 });
 
-const stopOverloadMonitor = hostingDisabled ? () => {} : startOverloadMonitor();
-const stopWorkloadMonitor = hostingDisabled ? () => {} : startWorkloadMonitor();
-
-server.listen(port, host, () => {
-  console.log(`Astrix Hosting Support API running on ${host}:${port}`);
-  console.log(`Astrix live console WebSocket ready on /ws/console/:serverId`);
-});
+let stopOverloadMonitor=()=>{};
+let stopWorkloadMonitor=()=>{};
+void db.initialize().then(()=>{
+  stopOverloadMonitor=hostingDisabled?()=>{}:startOverloadMonitor();
+  stopWorkloadMonitor=hostingDisabled?()=>{}:startWorkloadMonitor();
+  server.listen(port,host,()=>console.log("Astrix API ready on port "+port));
+}).catch(async()=>{console.error("Database initialization failed; refusing to start.");process.exitCode=1;await db.close();});
 
 let shuttingDown = false;
 function shutdown(signal: string) {
@@ -292,10 +292,10 @@ function shutdown(signal: string) {
     server.closeAllConnections();
   }, 8_000);
   forceClose.unref();
-  server.close((error) => {
+  server.close( async (error) => {
     clearTimeout(forceClose);
     if (error) console.error("HTTP server shutdown failed.", error);
-    db.close();
+    (await db.close());
   });
 }
 

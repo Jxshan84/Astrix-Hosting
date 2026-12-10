@@ -16,31 +16,32 @@ type Campaign = {
   redemption_limit: number | null;
 };
 
-function campaign() {
-  return db.prepare(`
+ async function campaign() {
+  return (await db.prepare(`
     SELECT enabled, percentage, expires_at, redemption_limit
     FROM welcome_campaign WHERE id = 1
-  `).get() as Campaign;
+  `).get()) as Campaign;
 }
 
 function campaignIsCurrent(value: Campaign, now = new Date()) {
   return value.enabled === 1 && (!value.expires_at || value.expires_at > now.toISOString());
 }
 
-function eligible(userId: number) {
+ async function eligible(userId: number) {
   if (isOwner(userId)) return false;
-  return !db.prepare(`
+  return !(await db.prepare(`
     SELECT 1 FROM account_restrictions
     WHERE user_id = ? AND revoked_at IS NULL
       AND (restriction_type = 'permanent' OR expires_at > ?)
     LIMIT 1
-  `).get(userId, new Date().toISOString());
+  `).get(userId, new Date().toISOString()));
 }
 
-function publicCampaign(value = campaign()) {
-  const claimCount = (db.prepare(
+ async function publicCampaign(value?:Campaign) {
+  value ??= await campaign();
+  const claimCount = ((await db.prepare(
     "SELECT COUNT(*) AS count FROM welcome_reward_claims"
-  ).get() as { count: number }).count;
+  ).get()) as { count: number }).count;
   const active = campaignIsCurrent(value);
   const claimsOpen = active && (value.redemption_limit === null || claimCount < value.redemption_limit);
   return {
@@ -59,15 +60,15 @@ function publicCampaign(value = campaign()) {
   };
 }
 
-router.get("/campaign", (_req, res) => {
-  return res.json({ campaign: publicCampaign() });
+router.get("/campaign",  async (_req, res) => {
+  return res.json({ campaign: (await publicCampaign()) });
 });
 
-router.get("/claim", requireAuth, (req: AuthRequest, res) => {
-  const row = db.prepare(`
+router.get("/claim", requireAuth,  async (req: AuthRequest, res) => {
+  const row = (await db.prepare(`
     SELECT coupon_code, claimed_at, redeemed_at, redeemed_plan
     FROM welcome_reward_claims WHERE user_id = ?
-  `).get(req.userId) as {
+  `).get(req.userId)) as {
     coupon_code: string | null;
     claimed_at: string;
     redeemed_at: string | null;
@@ -81,43 +82,43 @@ router.get("/claim", requireAuth, (req: AuthRequest, res) => {
       redeemedAt: row.redeemed_at,
       redeemedPlan: row.redeemed_plan,
     } : null,
-    eligible: req.userId ? eligible(req.userId) : false,
+    eligible: req.userId ? (await eligible(req.userId)) : false,
     checkoutConfigured: false,
     rewards: grantedRewards,
   });
 });
 
-router.post("/claim", requireAuth, (req: AuthRequest, res) => {
+router.post("/claim", requireAuth,  async (req: AuthRequest, res) => {
   const userId = req.userId;
   if (!userId) return res.status(401).json({ error: "Authentication required." });
 
-  const issueClaim = db.transaction(() => {
-    const existing = db.prepare(`
+  const issueClaim = (await db.transaction( async () => {
+    const existing = (await db.prepare(`
       SELECT coupon_code, claimed_at FROM welcome_reward_claims WHERE user_id = ?
-    `).get(userId) as { coupon_code: string | null; claimed_at: string } | undefined;
+    `).get(userId)) as { coupon_code: string | null; claimed_at: string } | undefined;
     if (existing) return { claim: existing };
 
-    const current = campaign();
+    const current = (await campaign());
     if (!campaignIsCurrent(current)) return { error: "This welcome promotion is not active." };
-    if (!eligible(userId)) return { error: "This account is not eligible for the welcome reward." };
-    const totalClaims = (db.prepare(
+    if (!(await eligible(userId))) return { error: "This account is not eligible for the welcome reward." };
+    const totalClaims = ((await db.prepare(
       "SELECT COUNT(*) AS count FROM welcome_reward_claims"
-    ).get() as { count: number }).count;
+    ).get()) as { count: number }).count;
     if (current.redemption_limit !== null && totalClaims >= current.redemption_limit) {
       return { error: "The welcome promotion has reached its claim limit." };
     }
 
     const now = new Date().toISOString();
-    db.prepare(`
+    (await db.prepare(`
       INSERT INTO welcome_reward_claims (user_id, coupon_code, claimed_at)
       VALUES (?, NULL, ?)
-    `).run(userId, now);
-    recordAudit("welcome.reward_claimed", userId, userId, {
+    `).run(userId, now));
+    (await recordAudit("welcome.reward_claimed", userId, userId, {
       claimedAt: now,
       rewards: grantedRewards.map((reward) => reward.id),
-    });
+    }));
     return { claim: { coupon_code: null, claimed_at: now } };
-  }).immediate();
+  }).immediate());
 
   if ("error" in issueClaim && issueClaim.error) {
     const status = issueClaim.error.includes("not eligible") ? 403
@@ -139,9 +140,9 @@ router.post("/claim", requireAuth, (req: AuthRequest, res) => {
   });
 });
 
-router.post("/quote", requireAuth, (req: AuthRequest, res) => {
-  if (!req.userId || !eligible(req.userId)) return res.status(403).json({ error: "This account is not eligible for the welcome promotion." });
-  if (!campaignIsCurrent(campaign())) return res.status(410).json({ error: "This welcome promotion is not active." });
+router.post("/quote", requireAuth,  async (req: AuthRequest, res) => {
+  if (!req.userId || !(await eligible(req.userId))) return res.status(403).json({ error: "This account is not eligible for the welcome promotion." });
+  if (!campaignIsCurrent((await campaign()))) return res.status(410).json({ error: "This welcome promotion is not active." });
   return res.status(503).json({
     error: "Discount checkout is not configured. No coupon discount is currently available.",
   });

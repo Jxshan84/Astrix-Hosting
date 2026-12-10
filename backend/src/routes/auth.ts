@@ -23,7 +23,7 @@ type UserRecord = {
 
 const createToken = signSession;
 
-function publicUser(user: UserRecord) {
+ async function publicUser(user: UserRecord) {
   return {
     id: user.id,
     email: user.email,
@@ -32,7 +32,7 @@ function publicUser(user: UserRecord) {
     plan: user.plan,
     role: isOwner(user.id) ? "owner" : "user",
     isOwner: isOwner(user.id),
-    permissions: userPermissions(user.id),
+    permissions: (await userPermissions(user.id)),
     createdAt: user.created_at,
   };
 }
@@ -128,9 +128,9 @@ router.post("/register", async (req, res) => {
       });
     }
 
-    const existingEmail = db
+    const existingEmail = (await db
       .prepare("SELECT id FROM users WHERE email = ?")
-      .get(email);
+      .get(email));
 
     if (existingEmail) {
       return res.status(409).json({
@@ -138,9 +138,9 @@ router.post("/register", async (req, res) => {
       });
     }
 
-    const existingUsername = db
+    const existingUsername = (await db
       .prepare("SELECT id FROM users WHERE username = ?")
-      .get(username);
+      .get(username));
 
     if (existingUsername) {
       return res.status(409).json({
@@ -151,7 +151,7 @@ router.post("/register", async (req, res) => {
     const passwordHash = await bcrypt.hash(password, 12);
     const now = new Date().toISOString();
 
-    const result = db
+    const result = (await db
       .prepare(
         `
         INSERT INTO users (
@@ -168,11 +168,11 @@ router.post("/register", async (req, res) => {
         VALUES (?, ?, ?, 'free', 'user', ?, ?, ?, ?)
         `
       )
-      .run(email, username, passwordHash, now, now, now, now);
+      .run(email, username, passwordHash, now, now, now, now));
 
-    const user = db
+    const user = (await db
       .prepare("SELECT * FROM users WHERE id = ?")
-      .get(result.lastInsertRowid) as UserRecord;
+      .get(result.lastInsertRowid)) as UserRecord;
 
     const token = createToken(user);
 
@@ -180,7 +180,7 @@ router.post("/register", async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      user: publicUser(user),
+      user: (await publicUser(user)),
     });
   } catch (error) {
     console.error("Registration error:", error);
@@ -207,18 +207,18 @@ router.post("/login", async (req, res) => {
       .update(req.ip || "unknown")
       .digest("hex");
     const now = new Date();
-    const security = db.prepare(`
+    const security = (await db.prepare(`
       SELECT automation_enabled, login_failure_threshold, login_lockout_minutes
       FROM security_settings WHERE id = 1
-    `).get() as {
+    `).get()) as {
       automation_enabled: number;
       login_failure_threshold: number;
       login_lockout_minutes: number;
     } | undefined;
-    const attempts = db.prepare(`
+    const attempts = (await db.prepare(`
       SELECT failure_count, window_started_at, blocked_until
       FROM login_attempts WHERE remote_hash = ?
-    `).get(remoteHash) as {
+    `).get(remoteHash)) as {
       failure_count: number;
       window_started_at: string;
       blocked_until: string | null;
@@ -231,9 +231,9 @@ router.post("/login", async (req, res) => {
       return res.status(429).json({ error: "Too many sign-in attempts. Try again later." });
     }
 
-    const user = db
+    const user = (await db
       .prepare("SELECT * FROM users WHERE email = ?")
-      .get(email) as UserRecord | undefined;
+      .get(email)) as UserRecord | undefined;
 
     const validPassword = user
       ? await bcrypt.compare(password, user.password_hash)
@@ -251,7 +251,7 @@ router.post("/login", async (req, res) => {
       const blockedUntil = security?.automation_enabled && failures >= threshold
         ? new Date(now.getTime() + lockoutMinutes * 60_000).toISOString()
         : null;
-      db.prepare(`
+      (await db.prepare(`
         INSERT INTO login_attempts (remote_hash, failure_count, window_started_at, blocked_until)
         VALUES (?, ?, ?, ?)
         ON CONFLICT(remote_hash) DO UPDATE SET
@@ -267,32 +267,32 @@ router.post("/login", async (req, res) => {
         withinWindow ? attempts.window_started_at : now.toISOString(),
         blockedUntil,
         new Date(now.getTime() - 15 * 60_000).toISOString()
-      );
+      ));
       if (blockedUntil) {
-        const incident = db.prepare(`
+        const incident = (await db.prepare(`
           INSERT INTO security_incidents
             (incident_type, evidence_ref, action_taken, created_at)
           VALUES ('repeated_login_failures', ?, 'temporary_ip_rate_limit', ?)
-        `).run(`login-attempt-hash:${remoteHash.slice(0, 16)}`, now.toISOString());
-        recordAudit("security.login_rate_limited", null, null, {
+        `).run(`login-attempt-hash:${remoteHash.slice(0, 16)}`, now.toISOString()));
+        (await recordAudit("security.login_rate_limited", null, null, {
           incidentId: Number(incident.lastInsertRowid),
           threshold,
           lockoutMinutes,
-        });
+        }));
       }
       return res.status(401).json({
         error: "Invalid email or password.",
       });
     }
 
-    db.prepare("DELETE FROM login_attempts WHERE remote_hash = ?").run(remoteHash);
+    (await db.prepare("DELETE FROM login_attempts WHERE remote_hash = ?").run(remoteHash));
     const token = createToken(user);
 
     setSessionCookie(res, token);
 
     return res.json({
       success: true,
-      user: publicUser(user),
+      user: (await publicUser(user)),
     });
   } catch (error) {
     console.error("Login error:", error);
@@ -316,7 +316,7 @@ router.post("/logout", (_req, res) => {
   });
 });
 
-router.get("/me", (req, res) => {
+router.get("/me",  async (req, res) => {
   const token = req.cookies?.astrix_session;
 
   if (!token) {
@@ -328,9 +328,9 @@ router.get("/me", (req, res) => {
   try {
     const payload = verifySession(token);
 
-    const user = db
+    const user = (await db
       .prepare("SELECT * FROM users WHERE id = ?")
-      .get(payload.userId) as UserRecord | undefined;
+      .get(payload.userId)) as UserRecord | undefined;
 
     if (!user) {
       return res.status(401).json({
@@ -340,7 +340,7 @@ router.get("/me", (req, res) => {
 
     return res.json({
       authenticated: true,
-      user: publicUser(user),
+      user: (await publicUser(user)),
     });
   } catch {
     return res.status(401).json({
@@ -511,26 +511,26 @@ router.get("/google/callback", async (req, res) => {
     }
 
     stage = "load_or_link_account";
-    let user = db
+    let user = (await db
       .prepare("SELECT * FROM users WHERE google_id = ?")
-      .get(String(googleUser.sub)) as UserRecord | undefined;
+      .get(String(googleUser.sub))) as UserRecord | undefined;
 
     if (!user) {
-      user = db
+      user = (await db
         .prepare("SELECT * FROM users WHERE email = ?")
-        .get(String(googleUser.email).toLowerCase()) as UserRecord | undefined;
+        .get(String(googleUser.email).toLowerCase())) as UserRecord | undefined;
 
       if (user) {
         if (user.google_id && user.google_id !== String(googleUser.sub)) {
           return res.redirect(frontendRedirect("/login?error=google_account_conflict"));
         }
-        db.prepare(
+        (await db.prepare(
           "UPDATE users SET google_id = ?, updated_at = ? WHERE id = ?"
         ).run(
           String(googleUser.sub),
           new Date().toISOString(),
           user.id
-        );
+        ));
       }
     }
 
@@ -550,9 +550,9 @@ router.get("/google/callback", async (req, res) => {
       let counter = 1;
 
       while (
-        db
+        (await db
           .prepare("SELECT id FROM users WHERE username = ?")
-          .get(username)
+          .get(username))
       ) {
         username = `${baseUsername}${counter++}`;
       }
@@ -564,7 +564,7 @@ router.get("/google/callback", async (req, res) => {
       const passwordHash = await bcrypt.hash(randomPassword, 12);
       const now = new Date().toISOString();
 
-      const result = db
+      const result = (await db
         .prepare(
           `
           INSERT INTO users (
@@ -587,11 +587,11 @@ router.get("/google/callback", async (req, res) => {
           String(googleUser.sub),
           now,
           now
-        );
+        ));
 
-      user = db
+      user = (await db
         .prepare("SELECT * FROM users WHERE id = ?")
-        .get(result.lastInsertRowid) as UserRecord;
+        .get(result.lastInsertRowid)) as UserRecord;
     }
 
     stage = "create_session";

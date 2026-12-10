@@ -38,7 +38,9 @@ try{
   await page.waitForURL("**/dashboard",{timeout:30000});
   const identity=await member.request.get(base+"/api/auth/me");
   assert.equal(identity.status(),200,"Registration cookie survived proxy");
-  assert.equal((await fetch(backend+"/health/api")).status,200);
+  const apiHealth=await fetch(backend+"/health/api");
+  assert.equal(apiHealth.status,200);
+  assert.equal((await apiHealth.json()).databaseEngine,process.env.DATABASE_URL?"postgresql":"sqlite");
   const readiness=await fetch(backend+"/health/ready");
   assert.equal(readiness.status,200);
   assert.equal((await readiness.json()).provider.disabled,true);
@@ -92,9 +94,18 @@ try{
   // Promote only the synthetic fixture in its own temporary SQLite database.
   const {createRequire}=await import("node:module");
   const require=createRequire(new URL("../backend/package.json",import.meta.url));
-  const Database=require("better-sqlite3");
-  const fixture=new Database(process.env.DATABASE_PATH,{fileMustExist:true});
-  try{assert.equal(fixture.prepare("UPDATE users SET plan='premium' WHERE username='ci_member'").run().changes,1);}finally{fixture.close();}
+  if(process.env.DATABASE_URL){
+    const url=new URL(process.env.DATABASE_URL);
+    assert.equal(url.hostname,"127.0.0.1");
+    assert.equal(process.env.ASTRIX_CI_POSTGRES,"1");
+    const {Pool}=require("pg");
+    const fixture=new Pool({connectionString:process.env.DATABASE_URL,ssl:false,max:1});
+    try{assert.equal((await fixture.query("UPDATE astrix_app.users SET plan='premium' WHERE username='ci_member'")).rowCount,1);}finally{await fixture.end();}
+  }else{
+    const Database=require("better-sqlite3");
+    const fixture=new Database(process.env.DATABASE_PATH,{fileMustExist:true});
+    try{assert.equal(fixture.prepare("UPDATE users SET plan='premium' WHERE username='ci_member'").run().changes,1);}finally{fixture.close();}
+  }
   await page.goto(base+"/support/premium");
   await visible(page.getByRole("heading",{name:"Create priority request"}));
   await page.getByLabel("Subject",{exact:true}).fill("CI premium request");

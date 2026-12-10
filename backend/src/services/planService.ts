@@ -41,11 +41,11 @@ export function normalizePlan(value: unknown): HostingPlan {
   return "free";
 }
 
-export function getPlanLimits(value: unknown): PlanLimits {
+export  async function getPlanLimits(value: unknown): Promise<PlanLimits> {
   const plan = normalizePlan(value);
-  const configured = db.prepare(`
+  const configured = (await db.prepare(`
     SELECT max_servers, memory_mb, cpu_cores FROM plan_limits WHERE plan = ?
-  `).get(plan) as {
+  `).get(plan)) as {
     max_servers: number;
     memory_mb: number;
     cpu_cores: number;
@@ -58,13 +58,13 @@ export function getPlanLimits(value: unknown): PlanLimits {
   };
 }
 
-export function getAllPlanLimits() {
-  const rows = db.prepare(`
+export  async function getAllPlanLimits() {
+  const rows = (await db.prepare(`
     SELECT plan, max_servers, memory_mb, cpu_cores
     FROM plan_limits ORDER BY CASE plan
       WHEN 'free' THEN 0 WHEN 'starter' THEN 1
       WHEN 'pro' THEN 2 ELSE 3 END
-  `).all() as Array<{
+  `).all()) as Array<{
     plan: HostingPlan;
     max_servers: number;
     memory_mb: number;

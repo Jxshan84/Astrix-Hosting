@@ -219,7 +219,7 @@ jobs:
           PGSSLMODE: disable
           DATABASE_PATH: ${{ runner.temp }}/astrix-postgres-fixture.db
         run: |
-          node -e 'const {db}=require("./backend/dist/db/database.js"); db.close();'
+          node -e 'const {db}=require("./backend/dist/db/sqlite.js"); db.close();'
           python3 backend/scripts/sqlite_to_postgres.py "$DATABASE_PATH" --schema astrix_full_fixture
           test "$(psql -X -At -c "SELECT count(*) FROM astrix_full_fixture._source_schema WHERE object_type = 'table'")" -ge 20
           echo "PASS: complete application schema staging import"
@@ -233,3 +233,130 @@ jobs:
           PGPASSWORD: fixture-only-password
           PGSSLMODE: disable
         run: python3 backend/scripts/test_native_postgres.py "${{ runner.temp }}/astrix-postgres-fixture.db"
+
+  postgres-backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: astrix_ci
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: astrix_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U astrix_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Initialize disposable native PostgreSQL schema
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGDATABASE: astrix_ci
+          PGUSER: astrix_ci
+          PGPASSWORD: fixture-only-password
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          psql -X -w -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA astrix_app; REVOKE ALL ON SCHEMA astrix_app FROM PUBLIC; SET search_path TO astrix_app,pg_catalog;' -f backend/src/db/postgres/schema.sql
+      - run: npm ci && npm run build
+        working-directory: backend
+      - name: Run full account and security API suite on PostgreSQL
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://astrix_ci:fixture-only-password@127.0.0.1:5432/astrix_ci
+          ASTRIX_CI_POSTGRES: '1'
+          JWT_SECRET: ci-only-fake-signing-secret-not-used-outside-runner
+          OWNER_USER_ID: '1'
+          FRONTEND_URL: https://frontend.example.test
+          NODE_ENV: development
+        run: |
+          npx tsx --test src/routes/security.test.ts
+          npx tsx --test src/db/postgres-runtime.test.ts
+
+  postgres-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: astrix_ci
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: astrix_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U astrix_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Initialize disposable native PostgreSQL schema
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGDATABASE: astrix_ci
+          PGUSER: astrix_ci
+          PGPASSWORD: fixture-only-password
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          psql -X -w -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA astrix_app; REVOKE ALL ON SCHEMA astrix_app FROM PUBLIC; SET search_path TO astrix_app,pg_catalog;' -f backend/src/db/postgres/schema.sql
+      - run: npm ci && npm run build
+        working-directory: backend
+      - run: npm ci
+        working-directory: frontend
+      - name: Install browser test runtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/astrix-browser" --no-save --package-lock=false playwright@1.58.2
+          "$RUNNER_TEMP/astrix-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Build compiled browser fixture
+        working-directory: frontend
+        env:
+          ASTRIX_CI_LOOPBACK: "1"
+          BACKEND_URL: http://127.0.0.1:4000
+          NEXT_PUBLIC_BACKEND_URL: http://127.0.0.1:4000
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+      - name: Run isolated frontend/backend browser integration
+        env:
+          JWT_SECRET: ci-only-fake-signing-secret-not-used-outside-runner
+          OWNER_USER_ID: '1'
+          DATABASE_URL: postgresql://astrix_ci:fixture-only-password@127.0.0.1:5432/astrix_ci
+          ASTRIX_CI_POSTGRES: '1'
+          FRONTEND_URL: http://127.0.0.1:3000
+          BACKEND_URL: http://127.0.0.1:4000
+          NEXT_PUBLIC_BACKEND_URL: http://127.0.0.1:4000
+          NEXT_TELEMETRY_DISABLED: '1'
+          NODE_ENV: development
+          ASTRIX_HOSTING_DISABLED: '1'
+          ASTRIX_CI_LOOPBACK: "1"
+          PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/astrix-browser/node_modules/playwright/index.mjs
+        run: |
+          (cd backend && npm start) > "$RUNNER_TEMP/astrix-api.log" 2>&1 &
+          api_pid=$!
+          (cd frontend && NODE_ENV=production npm start) > "$RUNNER_TEMP/astrix-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4000/health >/dev/null && curl -fsS http://127.0.0.1:3000/ >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:4000/health
+          curl -fsS http://127.0.0.1:3000/ >/dev/null
+          node tests/browser-smoke.mjs

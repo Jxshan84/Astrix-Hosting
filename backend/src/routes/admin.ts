@@ -59,22 +59,22 @@ function parseAnnouncement(input: unknown) {
   return { title, message, audience: audience as Audience, link: link as string | null };
 }
 
-function recipients(audience: Audience) {
+ async function recipients(audience: Audience) {
   return audience === "all_servers"
-    ? (db.prepare(`
+    ? ((await db.prepare(`
         SELECT DISTINCT owner_user_id AS id FROM servers ORDER BY owner_user_id
-      `).all() as Array<{ id: number }>).map((row) => row.id)
-    : (db.prepare("SELECT id FROM users ORDER BY id").all() as Array<{ id: number }>).map(
+      `).all()) as Array<{ id: number }>).map((row) => row.id)
+    : ((await db.prepare("SELECT id FROM users ORDER BY id").all()) as Array<{ id: number }>).map(
         (row) => row.id
       );
 }
 
-router.get("/settings", requireOwner, (_req, res) => {
-  const settings = db.prepare("SELECT * FROM site_settings WHERE id = 1").get();
+router.get("/settings", requireOwner,  async (_req, res) => {
+  const settings = (await db.prepare("SELECT * FROM site_settings WHERE id = 1").get());
   return res.json({ settings });
 });
 
-router.patch("/settings", requireOwner, (req: AuthRequest, res) => {
+router.patch("/settings", requireOwner,  async (req: AuthRequest, res) => {
   const { supportEnabled, workStart, workEnd, timezone } = req.body || {};
   if (
     (supportEnabled !== undefined && typeof supportEnabled !== "boolean") ||
@@ -94,13 +94,13 @@ router.patch("/settings", requireOwner, (req: AuthRequest, res) => {
     }
   }
 
-  const current = db.prepare("SELECT * FROM site_settings WHERE id = 1").get() as {
+  const current = (await db.prepare("SELECT * FROM site_settings WHERE id = 1").get()) as {
     support_enabled: number;
     work_start: string;
     work_end: string;
     timezone: string;
   };
-  db.prepare(`
+  (await db.prepare(`
     UPDATE site_settings SET support_enabled = ?, work_start = ?, work_end = ?, timezone = ?
     WHERE id = 1
   `).run(
@@ -108,8 +108,8 @@ router.patch("/settings", requireOwner, (req: AuthRequest, res) => {
     workStart ?? current.work_start,
     workEnd ?? current.work_end,
     timezone ?? current.timezone
-  );
-  recordAudit("settings.support_updated", req.userId ?? null, null, {});
+  ));
+  (await recordAudit("settings.support_updated", req.userId ?? null, null, {}));
   return res.json({ success: true, message: "Support settings updated." });
 });
 
@@ -137,14 +137,14 @@ router.get("/provider", requireOwner, async (_req, res) => {
 router.get("/allocations", requireOwner, async (_req, res) => {
   const providerStatus = await serverProvider.checkConnection();
   const staleBefore = new Date(Date.now() - 15 * 60_000).toISOString();
-  const rows = db.prepare(`
+  const rows = (await db.prepare(`
     SELECT allocations.server_id, allocations.owner_user_id, users.username,
       allocations.created_at, allocations.memory_mb, allocations.cpu_cores
     FROM server_allocations AS allocations
     LEFT JOIN users ON users.id = allocations.owner_user_id
     WHERE allocations.created_at < ?
     ORDER BY allocations.created_at
-  `).all(staleBefore) as Array<{
+  `).all(staleBefore)) as Array<{
     server_id: string;
     owner_user_id: number;
     username: string | null;
@@ -178,10 +178,10 @@ router.delete("/allocations/:serverId", requireOwner, async (req: AuthRequest, r
   if (process.env.ASTRIX_HOSTING_DISABLED === "1") return res.status(503).json({error:"Cannot reconcile allocations while bot hosting infrastructure is disabled."});
   const serverId = typeof req.params.serverId === "string" ? req.params.serverId : "";
   const staleBefore = new Date(Date.now() - 15 * 60_000).toISOString();
-  const reservation = db.prepare(`
+  const reservation = (await db.prepare(`
     SELECT server_id FROM server_allocations
     WHERE server_id = ? AND created_at < ?
-  `).get(serverId, staleBefore);
+  `).get(serverId, staleBefore));
   if (!reservation) return res.status(404).json({ error: "Stale allocation not found." });
 
   try {
@@ -191,18 +191,18 @@ router.delete("/allocations/:serverId", requireOwner, async (req: AuthRequest, r
         error: "The provider resource still exists or its status is unknown. Reconcile it manually before releasing its reservation.",
       });
     }
-    const release = db.transaction(() => {
-      const result = db.prepare(`
+    const release = (await db.transaction( async () => {
+      const result = (await db.prepare(`
         DELETE FROM server_allocations
         WHERE server_id = ? AND created_at < ?
-      `).run(serverId, staleBefore);
+      `).run(serverId, staleBefore));
       if (result.changes !== 1) return false;
-      recordAudit("server.allocation_released", req.userId ?? null, null, {
+      (await recordAudit("server.allocation_released", req.userId ?? null, null, {
         serverId,
         reason: "provider_resource_missing",
-      });
+      }));
       return true;
-    }).immediate();
+    }).immediate());
     if (!release) return res.status(404).json({ error: "Stale allocation not found." });
     return res.json({ success: true });
   } catch (error) {
@@ -211,11 +211,11 @@ router.delete("/allocations/:serverId", requireOwner, async (req: AuthRequest, r
   }
 });
 
-router.get("/plans", requireOwner, (_req, res) => {
-  return res.json({ plans: getAllPlanLimits() });
+router.get("/plans", requireOwner,  async (_req, res) => {
+  return res.json({ plans: (await getAllPlanLimits()) });
 });
 
-router.patch("/plans/:plan", requireOwner, (req: AuthRequest, res) => {
+router.patch("/plans/:plan", requireOwner,  async (req: AuthRequest, res) => {
   const plan = typeof req.params.plan === "string" ? req.params.plan : "";
   const { maxServers, memoryMb, cpuCores } = req.body || {};
   if (
@@ -233,32 +233,32 @@ router.patch("/plans/:plan", requireOwner, (req: AuthRequest, res) => {
   ) {
     return res.status(400).json({ error: "Plan limits are outside the allowed range." });
   }
-  const previous = getAllPlanLimits()[plan as "free" | "starter" | "pro" | "premium"];
+  const previous = (await getAllPlanLimits())[plan as "free" | "starter" | "pro" | "premium"];
   const now = new Date().toISOString();
-  db.prepare(`
+  (await db.prepare(`
     UPDATE plan_limits
     SET max_servers = ?, memory_mb = ?, cpu_cores = ?, updated_by = ?, updated_at = ?
     WHERE plan = ?
-  `).run(maxServers, memoryMb, cpuCores, req.userId, now, plan);
-  recordAudit("plan.limits_updated", req.userId ?? null, null, {
+  `).run(maxServers, memoryMb, cpuCores, req.userId, now, plan));
+  (await recordAudit("plan.limits_updated", req.userId ?? null, null, {
     plan,
     previous,
     limits: { maxServers, memoryMb, cpuCores },
-  });
+  }));
   return res.json({ success: true });
 });
 
-router.get("/welcome", requireOwner, (_req, res) => {
-  const settings = db.prepare("SELECT * FROM welcome_campaign WHERE id = 1").get() as {
+router.get("/welcome", requireOwner,  async (_req, res) => {
+  const settings = (await db.prepare("SELECT * FROM welcome_campaign WHERE id = 1").get()) as {
     enabled: number;
     percentage: number;
     expires_at: string | null;
     redemption_limit: number | null;
     updated_at: string;
   };
-  const claimsIssued = (db.prepare(
+  const claimsIssued = ((await db.prepare(
     "SELECT COUNT(*) AS count FROM welcome_reward_claims"
-  ).get() as { count: number }).count;
+  ).get()) as { count: number }).count;
   return res.json({
     campaign: {
       enabled: Boolean(settings.enabled),
@@ -271,7 +271,7 @@ router.get("/welcome", requireOwner, (_req, res) => {
   });
 });
 
-router.patch("/welcome", requireOwner, (req: AuthRequest, res) => {
+router.patch("/welcome", requireOwner,  async (req: AuthRequest, res) => {
   const { enabled, expiresAt, redemptionLimit } = req.body || {};
   if (
     (enabled !== undefined && typeof enabled !== "boolean") ||
@@ -286,7 +286,7 @@ router.patch("/welcome", requireOwner, (req: AuthRequest, res) => {
   ) {
     return res.status(400).json({ error: "Invalid welcome campaign settings." });
   }
-  const current = db.prepare("SELECT * FROM welcome_campaign WHERE id = 1").get() as {
+  const current = (await db.prepare("SELECT * FROM welcome_campaign WHERE id = 1").get()) as {
     enabled: number;
     expires_at: string | null;
     redemption_limit: number | null;
@@ -295,32 +295,32 @@ router.patch("/welcome", requireOwner, (req: AuthRequest, res) => {
   const nextExpiry = expiresAt === undefined ? current.expires_at : expiresAt;
   const nextLimit = redemptionLimit === undefined ? current.redemption_limit : redemptionLimit;
   const now = new Date().toISOString();
-  db.prepare(`
+  (await db.prepare(`
     UPDATE welcome_campaign
     SET enabled = ?, expires_at = ?, redemption_limit = ?, updated_by = ?, updated_at = ?
     WHERE id = 1
-  `).run(nextEnabled, nextExpiry, nextLimit, req.userId, now);
-  recordAudit("welcome.campaign_updated", req.userId ?? null, null, {
+  `).run(nextEnabled, nextExpiry, nextLimit, req.userId, now));
+  (await recordAudit("welcome.campaign_updated", req.userId ?? null, null, {
     enabled: Boolean(nextEnabled),
     expiresAt: nextExpiry,
     redemptionLimit: nextLimit,
-  });
+  }));
   return res.json({ success: true });
 });
 
-router.get("/welcome/claims", requireOwner, (_req, res) => {
-  const claims = db.prepare(`
+router.get("/welcome/claims", requireOwner,  async (_req, res) => {
+  const claims = (await db.prepare(`
     SELECT claims.user_id, users.username, claims.coupon_code, claims.claimed_at,
       claims.redeemed_at, claims.redeemed_plan
     FROM welcome_reward_claims AS claims
     JOIN users ON users.id = claims.user_id
     ORDER BY claims.claimed_at DESC
-  `).all();
+  `).all());
   return res.json({ claims });
 });
 
-router.get("/announcements", requirePermission("announcement_management"), (_req, res) => {
-  const announcements = db.prepare(`
+router.get("/announcements", requirePermission("announcement_management"),  async (_req, res) => {
+  const announcements = (await db.prepare(`
     SELECT a.*, u.username AS creator_name,
       (SELECT bo.status FROM bot_outbox bo
        WHERE bo.event_type = 'announcement'
@@ -329,25 +329,25 @@ router.get("/announcements", requirePermission("announcement_management"), (_req
     FROM announcements a
     LEFT JOIN users u ON u.id = a.creator_user_id
     ORDER BY a.created_at DESC, a.id DESC
-  `).all();
+  `).all());
   return res.json({ announcements });
 });
 
-router.post("/announcements/preview", requirePermission("announcement_management"), (req, res) => {
+router.post("/announcements/preview", requirePermission("announcement_management"),  async (req, res) => {
   const announcement = parseAnnouncement(req.body);
   if (!announcement) return res.status(400).json({ error: "Invalid announcement details." });
   return res.json({
     audience: announcement.audience,
-    recipientCount: recipients(announcement.audience).length,
+    recipientCount: (await recipients(announcement.audience)).length,
     delivery: "in_app",
   });
 });
 
-router.post("/announcements", requirePermission("announcement_management"), (req: AuthRequest, res) => {
+router.post("/announcements", requirePermission("announcement_management"),  async (req: AuthRequest, res) => {
   const announcement = parseAnnouncement(req.body);
   if (!announcement) return res.status(400).json({ error: "Invalid announcement details." });
   const now = new Date().toISOString();
-  const result = db.prepare(`
+  const result = (await db.prepare(`
     INSERT INTO announcements
       (title, message, enabled, created_at, updated_at, creator_user_id, audience, link, status)
     VALUES (?, ?, 1, ?, ?, ?, ?, ?, 'draft')
@@ -359,25 +359,25 @@ router.post("/announcements", requirePermission("announcement_management"), (req
     req.userId,
     announcement.audience,
     announcement.link
-  );
-  recordAudit("announcement.created", req.userId ?? null, null, {
+  ));
+  (await recordAudit("announcement.created", req.userId ?? null, null, {
     announcementId: Number(result.lastInsertRowid),
     audience: announcement.audience,
-  });
+  }));
   return res.status(201).json({ success: true, announcementId: result.lastInsertRowid });
 });
 
 router.patch(
   "/announcements/:id",
   requirePermission("announcement_management"),
-  (req: AuthRequest, res) => {
+   async (req: AuthRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id < 1) {
       return res.status(400).json({ error: "Invalid announcement ID." });
     }
     const announcement = parseAnnouncement(req.body);
     if (!announcement) return res.status(400).json({ error: "Invalid announcement details." });
-    const result = db.prepare(`
+    const result = (await db.prepare(`
       UPDATE announcements
       SET title = ?, message = ?, audience = ?, link = ?, updated_at = ?
       WHERE id = ? AND status = 'draft'
@@ -388,11 +388,11 @@ router.patch(
       announcement.link,
       new Date().toISOString(),
       id
-    );
+    ));
     if (!result.changes) {
       return res.status(404).json({ error: "Draft announcement not found." });
     }
-    recordAudit("announcement.edited", req.userId ?? null, null, { announcementId: id });
+    (await recordAudit("announcement.edited", req.userId ?? null, null, { announcementId: id }));
     return res.json({ success: true });
   }
 );
@@ -400,15 +400,15 @@ router.patch(
 router.post(
   "/announcements/:id/send",
   requirePermission("announcement_management"),
-  (req: AuthRequest, res) => {
+   async (req: AuthRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id < 1) {
       return res.status(400).json({ error: "Invalid announcement ID." });
     }
-    const announcement = db.prepare(`
+    const announcement = (await db.prepare(`
       SELECT id, title, message, audience, link, status
       FROM announcements WHERE id = ?
-    `).get(id) as {
+    `).get(id)) as {
       id: number;
       title: string;
       message: string;
@@ -421,7 +421,7 @@ router.post(
       return res.status(409).json({ error: "This announcement has already been sent or is not a draft." });
     }
 
-    const userIds = recipients(announcement.audience);
+    const userIds = (await recipients(announcement.audience));
     if (!userIds.length) return res.status(409).json({ error: "This audience has no recipients." });
     if (
       req.body?.confirm !== true ||
@@ -435,18 +435,18 @@ router.post(
 
     const now = new Date().toISOString();
     try {
-      const send = db.transaction(() => {
-        const currentRecipients = recipients(announcement.audience);
+      const send = db.transaction( async () => {
+        const currentRecipients = (await recipients(announcement.audience));
         if (
           currentRecipients.length !== userIds.length ||
           currentRecipients.some((userId, index) => userId !== userIds[index])
         ) {
           throw new Error("Announcement audience changed.");
         }
-        const claimed = db.prepare(`
+        const claimed = (await db.prepare(`
           UPDATE announcements SET status = 'sending', updated_at = ?
           WHERE id = ? AND status = 'draft'
-        `).run(now, id);
+        `).run(now, id));
         if (!claimed.changes) throw new Error("Announcement is no longer a draft.");
 
         const addDelivery = db.prepare(`
@@ -459,8 +459,8 @@ router.post(
           VALUES (?, ?, ?, ?, ?)
         `);
         for (const userId of userIds) {
-          addDelivery.run(id, userId, now);
-          addNotification.run(
+          (await addDelivery.run(id, userId, now));
+          (await addNotification.run(
             userId,
             id,
             announcement.title,
@@ -468,29 +468,29 @@ router.post(
               ? `${announcement.message}\n\n${announcement.link}`
               : announcement.message,
             now
-          );
+          ));
         }
-        db.prepare(`
+        (await db.prepare(`
           UPDATE announcements
           SET status = 'sent', sent_at = ?, delivery_count = ?, failure_count = 0, updated_at = ?
           WHERE id = ?
-        `).run(now, userIds.length, now, id);
-        recordAudit("announcement.sent", req.userId ?? null, null, {
+        `).run(now, userIds.length, now, id));
+        (await recordAudit("announcement.sent", req.userId ?? null, null, {
           announcementId: id,
           audience: announcement.audience,
           recipientCount: userIds.length,
-        });
+        }));
         if (announcement.audience === "all_users") {
-          enqueueBotEvent("announcement", {
+          (await enqueueBotEvent("announcement", {
             announcementId: id,
             title: announcement.title,
             message: announcement.message,
             audience: announcement.audience,
             link: announcement.link,
-          });
+          }));
         }
       });
-      send();
+      (await send());
       return res.json({
         success: true,
         status: "sent",
@@ -506,7 +506,7 @@ router.post(
       if (error instanceof Error && error.message === "Announcement audience changed.") {
         return res.status(409).json({
           error: "The audience changed after preview. Preview again before sending.",
-          recipientCount: recipients(announcement.audience).length,
+          recipientCount: (await recipients(announcement.audience)).length,
         });
       }
       console.error("Announcement delivery transaction failed.");
@@ -515,19 +515,19 @@ router.post(
   }
 );
 
-router.get("/staff", requireOwner, (_req, res) => {
-  const staff = db.prepare(`
+router.get("/staff", requireOwner,  async (_req, res) => {
+  const staff = (await db.prepare(`
     SELECT u.id AS user_id, u.username, u.email, sp.permission, sp.granted_by, sp.created_at
     FROM users u
     LEFT JOIN staff_permissions sp ON sp.user_id = u.id
     WHERE u.id != ?
     ORDER BY u.username, sp.permission
     LIMIT 500
-  `).all(configuredOwnerId() ?? -1);
+  `).all(configuredOwnerId() ?? -1));
   return res.json({ staff, permissions });
 });
 
-router.put("/staff/:userId", requireOwner, (req: AuthRequest, res) => {
+router.put("/staff/:userId", requireOwner,  async (req: AuthRequest, res) => {
   const userId = Number(req.params.userId);
   const requested = req.body?.permissions;
   if (
@@ -542,14 +542,14 @@ router.put("/staff/:userId", requireOwner, (req: AuthRequest, res) => {
   if (userId === configuredOwnerId()) {
     return res.status(400).json({ error: "Owner permissions cannot be changed here." });
   }
-  if (!db.prepare("SELECT 1 FROM users WHERE id = ?").get(userId)) {
+  if (!(await db.prepare("SELECT 1 FROM users WHERE id = ?").get(userId))) {
     return res.status(404).json({ error: "User account not found." });
   }
 
-  const change = db.transaction(() => {
-    const current = db.prepare(`
+  const change = db.transaction( async () => {
+    const current = (await db.prepare(`
       SELECT permission FROM staff_permissions WHERE user_id = ?
-    `).all(userId).map((row) => (row as { permission: string }).permission);
+    `).all(userId)).map((row) => (row as { permission: string }).permission);
     const remove = db.prepare("DELETE FROM staff_permissions WHERE user_id = ? AND permission = ?");
     const add = db.prepare(`
       INSERT INTO staff_permissions (user_id, permission, granted_by, created_at)
@@ -558,27 +558,27 @@ router.put("/staff/:userId", requireOwner, (req: AuthRequest, res) => {
     const now = new Date().toISOString();
     for (const permission of current) {
       if (!requested.includes(permission)) {
-        remove.run(userId, permission);
-        recordAudit("staff.permission_revoked", req.userId ?? null, userId, { permission });
+        (await remove.run(userId, permission));
+        (await recordAudit("staff.permission_revoked", req.userId ?? null, userId, { permission }));
       }
     }
     for (const permission of requested as StaffPermission[]) {
       if (!current.includes(permission)) {
-        add.run(userId, permission, req.userId, now);
-        recordAudit("staff.permission_granted", req.userId ?? null, userId, { permission });
+        (await add.run(userId, permission, req.userId, now));
+        (await recordAudit("staff.permission_granted", req.userId ?? null, userId, { permission }));
       }
     }
   });
-  change();
+  (await change());
   return res.json({ success: true, permissions: requested });
 });
 
-router.get("/security", requireOwner, (_req, res) => {
-  const settings = db.prepare("SELECT * FROM security_settings WHERE id = 1").get();
+router.get("/security", requireOwner,  async (_req, res) => {
+  const settings = (await db.prepare("SELECT * FROM security_settings WHERE id = 1").get());
   return res.json({ settings });
 });
 
-router.patch("/security", requireOwner, (req: AuthRequest, res) => {
+router.patch("/security", requireOwner,  async (req: AuthRequest, res) => {
   const {
     automationEnabled,
     loginFailureThreshold,
@@ -626,7 +626,7 @@ router.patch("/security", requireOwner, (req: AuthRequest, res) => {
   ) {
     return res.status(400).json({ error: "Invalid security settings." });
   }
-  const current = db.prepare("SELECT * FROM security_settings WHERE id = 1").get() as {
+  const current = (await db.prepare("SELECT * FROM security_settings WHERE id = 1").get()) as {
     automation_enabled: number;
     login_failure_threshold: number;
     login_lockout_minutes: number;
@@ -644,7 +644,7 @@ router.patch("/security", requireOwner, (req: AuthRequest, res) => {
   const normalizedTerms = discordAbuseTerms === undefined
     ? current.discord_abuse_terms_json
     : JSON.stringify([...new Set((discordAbuseTerms as string[]).map((term) => term.trim().toLowerCase()))]);
-  db.prepare(`
+  (await db.prepare(`
     UPDATE security_settings
     SET automation_enabled = ?, login_failure_threshold = ?,
     login_lockout_minutes = ?, spam_threshold_per_minute = ?,
@@ -673,8 +673,8 @@ router.patch("/security", requireOwner, (req: AuthRequest, res) => {
     normalizedTerms,
     req.userId,
     new Date().toISOString()
-  );
-  recordAudit("security.settings_updated", req.userId ?? null, null, {
+  ));
+  (await recordAudit("security.settings_updated", req.userId ?? null, null, {
     automationEnabled,
     loginFailureThreshold,
     loginLockoutMinutes,
@@ -688,59 +688,59 @@ router.patch("/security", requireOwner, (req: AuthRequest, res) => {
     discordAbuseRepeatThreshold,
     discordTimeoutMinutes,
     abusiveTermCount: discordAbuseTerms?.length,
-  });
+  }));
   return res.json({ success: true });
 });
 
-router.get("/security/exemptions", requireOwner, (_req, res) => {
-  const exemptions = db.prepare(`
+router.get("/security/exemptions", requireOwner,  async (_req, res) => {
+  const exemptions = (await db.prepare(`
     SELECT e.user_id, u.username, e.reason, e.created_by, e.created_at
     FROM security_exemptions e JOIN users u ON u.id = e.user_id
     ORDER BY e.created_at DESC
-  `).all();
+  `).all());
   return res.json({ exemptions });
 });
 
-router.put("/security/exemptions/:userId", requireOwner, (req: AuthRequest, res) => {
+router.put("/security/exemptions/:userId", requireOwner,  async (req: AuthRequest, res) => {
   const userId = Number(req.params.userId);
   const reason = req.body?.reason;
   if (!Number.isSafeInteger(userId) || userId < 1 || typeof reason !== "string" || reason.trim().length < 3 || reason.length > 1_000) {
     return res.status(400).json({ error: "A valid account and exemption reason are required." });
   }
   if (userId === configuredOwnerId()) return res.status(400).json({ error: "The owner account does not need a security exemption." });
-  if (!db.prepare("SELECT 1 FROM users WHERE id = ?").get(userId)) {
+  if (!(await db.prepare("SELECT 1 FROM users WHERE id = ?").get(userId))) {
     return res.status(404).json({ error: "User account not found." });
   }
-  db.prepare(`
+  (await db.prepare(`
     INSERT INTO security_exemptions (user_id, reason, created_by, created_at)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET reason = excluded.reason,
       created_by = excluded.created_by, created_at = excluded.created_at
-  `).run(userId, reason.trim(), req.userId, new Date().toISOString());
-  recordAudit("security.exemption_added", req.userId ?? null, userId, { reason: reason.trim() });
+  `).run(userId, reason.trim(), req.userId, new Date().toISOString()));
+  (await recordAudit("security.exemption_added", req.userId ?? null, userId, { reason: reason.trim() }));
   return res.json({ success: true });
 });
 
-router.delete("/security/exemptions/:userId", requireOwner, (req: AuthRequest, res) => {
+router.delete("/security/exemptions/:userId", requireOwner,  async (req: AuthRequest, res) => {
   const userId = Number(req.params.userId);
   if (!Number.isSafeInteger(userId) || userId < 1) {
     return res.status(400).json({ error: "Invalid account ID." });
   }
-  const result = db.prepare("DELETE FROM security_exemptions WHERE user_id = ?").run(userId);
+  const result = (await db.prepare("DELETE FROM security_exemptions WHERE user_id = ?").run(userId));
   if (!result.changes) return res.status(404).json({ error: "Security exemption not found." });
-  recordAudit("security.exemption_removed", req.userId ?? null, userId, {});
+  (await recordAudit("security.exemption_removed", req.userId ?? null, userId, {}));
   return res.json({ success: true });
 });
 
 router.get(
   "/incidents",
   requirePermission("moderation_review"),
-  (_req, res) => {
-    const incidents = db.prepare(`
+   async (_req, res) => {
+    const incidents = (await db.prepare(`
       SELECT id, incident_type, actor_user_id, evidence_ref, action_taken,
              status, reviewer_user_id, reviewer_notes, created_at, reviewed_at
       FROM security_incidents ORDER BY created_at DESC LIMIT 500
-    `).all();
+    `).all());
     return res.json({ incidents });
   }
 );
@@ -748,7 +748,7 @@ router.get(
 router.patch(
   "/incidents/:id",
   requirePermission("moderation_review"),
-  (req: AuthRequest, res) => {
+   async (req: AuthRequest, res) => {
     const id = Number(req.params.id);
     const { status, notes, revokeDiscordModeration } = req.body || {};
     if (
@@ -764,49 +764,49 @@ router.patch(
       return res.status(400).json({ error: "Invalid incident review." });
     }
     const now = new Date().toISOString();
-    const incident = db.prepare(`
+    const incident = (await db.prepare(`
       SELECT actor_user_id FROM security_incidents WHERE id = ? AND status = 'open'
-    `).get(id) as { actor_user_id: number | null } | undefined;
+    `).get(id)) as { actor_user_id: number | null } | undefined;
     if (!incident) return res.status(404).json({ error: "Open incident not found." });
-    const result = db.prepare(`
+    const result = (await db.prepare(`
       UPDATE security_incidents
       SET status = ?, reviewer_user_id = ?, reviewer_notes = ?, reviewed_at = ?
       WHERE id = ? AND status = 'open'
-    `).run(status, req.userId, notes.trim(), now, id);
+    `).run(status, req.userId, notes.trim(), now, id));
     if (!result.changes) return res.status(404).json({ error: "Open incident not found." });
     let permissionRevoked = false;
     if (revokeDiscordModeration && incident.actor_user_id !== null) {
-      permissionRevoked = Boolean(db.prepare(`
+      permissionRevoked = Boolean((await db.prepare(`
         DELETE FROM staff_permissions
         WHERE user_id = ? AND permission = 'discord_moderation'
-      `).run(incident.actor_user_id).changes);
+      `).run(incident.actor_user_id)).changes);
       if (permissionRevoked) {
-        recordAudit("staff.permission_revoked", req.userId ?? null, incident.actor_user_id, {
+        (await recordAudit("staff.permission_revoked", req.userId ?? null, incident.actor_user_id, {
           permission: "discord_moderation",
           incidentId: id,
-        });
+        }));
       }
     }
-    recordAudit("security.incident_reviewed", req.userId ?? null, incident.actor_user_id, {
+    (await recordAudit("security.incident_reviewed", req.userId ?? null, incident.actor_user_id, {
       incidentId: id,
       status,
       permissionRevoked,
       notes: notes.trim(),
-    });
+    }));
     return res.json({ success: true, permissionRevoked });
   }
 );
 
-router.get("/restrictions", requireOwner, (_req, res) => {
-  const restrictions = db.prepare(`
+router.get("/restrictions", requireOwner,  async (_req, res) => {
+  const restrictions = (await db.prepare(`
     SELECT r.*, u.username
     FROM account_restrictions r JOIN users u ON u.id = r.user_id
     ORDER BY r.created_at DESC LIMIT 500
-  `).all();
+  `).all());
   return res.json({ restrictions });
 });
 
-router.post("/restrictions/:userId", requireOwner, (req: AuthRequest, res) => {
+router.post("/restrictions/:userId", requireOwner,  async (req: AuthRequest, res) => {
   const userId = Number(req.params.userId);
   const { reason, durationMinutes, evidenceRefs, appealEligible } = req.body || {};
   if (
@@ -828,22 +828,22 @@ router.post("/restrictions/:userId", requireOwner, (req: AuthRequest, res) => {
   if (userId === configuredOwnerId()) {
     return res.status(400).json({ error: "The configured owner account cannot be restricted." });
   }
-  if (!db.prepare("SELECT 1 FROM users WHERE id = ?").get(userId)) {
+  if (!(await db.prepare("SELECT 1 FROM users WHERE id = ?").get(userId))) {
     return res.status(404).json({ error: "User account not found." });
   }
-  const existing = db.prepare(`
+  const existing = (await db.prepare(`
     SELECT id FROM account_restrictions
     WHERE user_id = ? AND revoked_at IS NULL
       AND (restriction_type = 'permanent' OR expires_at > ?)
     LIMIT 1
-  `).get(userId, new Date().toISOString());
+  `).get(userId, new Date().toISOString()));
   if (existing) return res.status(409).json({ error: "This account already has an active restriction." });
 
   const now = new Date();
   const expiresAt = durationMinutes === null
     ? null
     : new Date(now.getTime() + durationMinutes * 60_000).toISOString();
-  const result = db.prepare(`
+  const result = (await db.prepare(`
     INSERT INTO account_restrictions
       (user_id, restriction_type, reason, evidence_refs_json, appeal_eligible, created_by, created_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -856,14 +856,14 @@ router.post("/restrictions/:userId", requireOwner, (req: AuthRequest, res) => {
     req.userId,
     now.toISOString(),
     expiresAt
-  );
-  recordAudit("account.restricted", req.userId ?? null, userId, {
+  ));
+  (await recordAudit("account.restricted", req.userId ?? null, userId, {
     restrictionId: Number(result.lastInsertRowid),
     type: durationMinutes === null ? "permanent" : "temporary",
     reason: reason.trim(),
     evidenceRefs: evidenceRefs ?? [],
     expiresAt,
-  });
+  }));
   return res.status(201).json({
     success: true,
     restrictionId: Number(result.lastInsertRowid),
@@ -872,47 +872,47 @@ router.post("/restrictions/:userId", requireOwner, (req: AuthRequest, res) => {
   });
 });
 
-router.delete("/restrictions/:id", requireOwner, (req: AuthRequest, res) => {
+router.delete("/restrictions/:id", requireOwner,  async (req: AuthRequest, res) => {
   const id = Number(req.params.id);
   const reason = req.body?.reason;
   if (!Number.isSafeInteger(id) || id < 1 || typeof reason !== "string" || reason.trim().length < 3 || reason.length > 2_000) {
     return res.status(400).json({ error: "A valid restriction ID and reversal reason are required." });
   }
-  const row = db.prepare(`
+  const row = (await db.prepare(`
     SELECT user_id FROM account_restrictions WHERE id = ? AND revoked_at IS NULL
-  `).get(id) as { user_id: number } | undefined;
+  `).get(id)) as { user_id: number } | undefined;
   if (!row) return res.status(404).json({ error: "Active restriction not found." });
   const now = new Date().toISOString();
-  db.prepare(`
+  (await db.prepare(`
     UPDATE account_restrictions
     SET revoked_by = ?, revoked_at = ?, revocation_reason = ? WHERE id = ?
-  `).run(req.userId, now, reason.trim(), id);
-  recordAudit("account.restriction_revoked", req.userId ?? null, row.user_id, {
+  `).run(req.userId, now, reason.trim(), id));
+  (await recordAudit("account.restriction_revoked", req.userId ?? null, row.user_id, {
     restrictionId: id,
     reason: reason.trim(),
-  });
+  }));
   return res.json({ success: true });
 });
 
-router.get("/audit", requireOwner, (_req, res) => {
-  const events = db.prepare(`
+router.get("/audit", requireOwner,  async (_req, res) => {
+  const events = (await db.prepare(`
     SELECT event_id, actor_user_id, event_type, target_user_id, details_json, created_at
     FROM audit_log ORDER BY created_at DESC LIMIT 500
-  `).all();
+  `).all());
   return res.json({ events });
 });
 
-router.post("/announcements/:id/reopen", requireOwner, (req: AuthRequest, res) => {
+router.post("/announcements/:id/reopen", requireOwner,  async (req: AuthRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id < 1) {
     return res.status(400).json({ error: "Invalid announcement ID." });
   }
-  const result = db.prepare(`
+  const result = (await db.prepare(`
     UPDATE announcements SET status = 'draft', sent_at = NULL, updated_at = ?
     WHERE id = ? AND status = 'failed'
-  `).run(new Date().toISOString(), id);
+  `).run(new Date().toISOString(), id));
   if (!result.changes) return res.status(409).json({ error: "Only failed announcements can be reopened." });
-  recordAudit("announcement.reopened", req.userId ?? null, null, { announcementId: id });
+  (await recordAudit("announcement.reopened", req.userId ?? null, null, { announcementId: id }));
   return res.json({ success: true });
 });
 

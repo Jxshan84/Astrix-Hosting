@@ -14,70 +14,71 @@ const lessons = [
   { id: "staff-support", audience: "staff", title: "Incident response", content: "Record the facts, verify evidence, and follow the existing restriction and appeal process. Never promise uptime or resolution before verification." },
 ] as const;
 
-function isStaff(userId: number) {
-  return isOwner(userId) || userPermissions(userId).length > 0;
+ async function isStaff(userId: number) {
+  return isOwner(userId) || (await userPermissions(userId)).length > 0;
 }
-function requireStaff(req: AuthRequest, res: Response, next: NextFunction) {
-  if (!req.userId || !isStaff(req.userId)) return res.status(403).json({ error: "Staff access required." });
+ async function requireStaff(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!req.userId || !(await isStaff(req.userId))) return res.status(403).json({ error: "Staff access required." });
   return next();
 }
 
 router.use(requireAuth, requireUnrestrictedAccount);
 router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-router.get("/", (req: AuthRequest, res) => {
+router.get("/",  async (req: AuthRequest, res) => {
   const userId = req.userId!;
-  const staff = isStaff(userId);
+  const staff = (await isStaff(userId));
   const visible = lessons.filter(lesson => lesson.audience === "member" || staff);
-  const completed = new Set((db.prepare("SELECT lesson_id FROM workspace_progress WHERE user_id = ?").all(userId) as {lesson_id: string}[]).map(row => row.lesson_id));
+  const completed = new Set(((await db.prepare("SELECT lesson_id FROM workspace_progress WHERE user_id = ?").all(userId)) as {lesson_id: string}[]).map(row => row.lesson_id));
   const count = visible.filter(lesson => completed.has(lesson.id)).length;
   const xp = count * 25;
-  const profile = db.prepare("SELECT u.username, p.title, p.perks FROM users u LEFT JOIN staff_profiles p ON p.user_id=u.id WHERE u.id=?").get(userId);
+  const profile = (await db.prepare("SELECT u.username, p.title, p.perks FROM users u LEFT JOIN staff_profiles p ON p.user_id=u.id WHERE u.id=?").get(userId));
   return res.json({ owner: isOwner(userId), profile, staff, xp, level: 1 + Math.floor(xp / 50), badges: count ? ["Academy learner", ...(count >= 2 ? ["Academy explorer"] : [])] : [], lessons: visible.map(lesson => ({ ...lesson, completed: completed.has(lesson.id) })) });
 });
-router.post("/lessons/:lessonId/complete", (req: AuthRequest, res) => {
+router.post("/lessons/:lessonId/complete",  async (req: AuthRequest, res) => {
   const userId = req.userId!;
-  const lesson = lessons.find(item => item.id === req.params.lessonId && (item.audience === "member" || isStaff(userId)));
+  const staff = (await isStaff(userId));
+  const lesson = lessons.find(item => item.id === req.params.lessonId && (item.audience === "member" || staff));
   if (!lesson) return res.status(404).json({ error: "Lesson not found." });
-  db.prepare("INSERT OR IGNORE INTO workspace_progress(user_id, lesson_id, completed_at) VALUES (?, ?, ?)").run(userId, lesson.id, new Date().toISOString());
+  (await db.prepare("INSERT OR IGNORE INTO workspace_progress(user_id, lesson_id, completed_at) VALUES (?, ?, ?)").run(userId, lesson.id, new Date().toISOString()));
   return res.json({ completed: true });
 });
-router.get("/profiles", requireStaff, (_req, res) => {
-  const rows = db.prepare(`SELECT u.id, u.username, p.title, p.perks,
+router.get("/profiles", requireStaff,  async (_req, res) => {
+  const rows = (await db.prepare(`SELECT u.id, u.username, p.title, p.perks,
     (SELECT COUNT(*) FROM workspace_progress w WHERE w.user_id=u.id) * 25 AS xp
     FROM users u LEFT JOIN staff_profiles p ON p.user_id=u.id
     WHERE EXISTS(SELECT 1 FROM staff_permissions s WHERE s.user_id=u.id)
-    ORDER BY u.username LIMIT 100`).all();
+    ORDER BY u.username LIMIT 100`).all());
   return res.json({profiles:rows});
 });
-router.put("/profiles/:userId", requireOwner, (req: AuthRequest,res)=>{
+router.put("/profiles/:userId", requireOwner,  async (req: AuthRequest,res)=>{
   const id=Number(req.params.userId),title=req.body?.title,perks=req.body?.perks;
-  if(!Number.isSafeInteger(id)||id<1||!isStaff(id)||typeof title!=="string"||!title.trim()||title.length>60||typeof perks!=="string"||perks.length>250)return res.status(400).json({error:"Invalid staff profile."});
-  db.prepare("INSERT INTO staff_profiles(user_id,title,perks,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET title=excluded.title,perks=excluded.perks,updated_at=excluded.updated_at").run(id,title.trim(),perks.trim(),new Date().toISOString());
-  recordAudit("staff.profile_updated",req.userId??null,id,{});
+  if(!Number.isSafeInteger(id)||id<1||!(await isStaff(id))||typeof title!=="string"||!title.trim()||title.length>60||typeof perks!=="string"||perks.length>250)return res.status(400).json({error:"Invalid staff profile."});
+  (await db.prepare("INSERT INTO staff_profiles(user_id,title,perks,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET title=excluded.title,perks=excluded.perks,updated_at=excluded.updated_at").run(id,title.trim(),perks.trim(),new Date().toISOString()));
+  (await recordAudit("staff.profile_updated",req.userId??null,id,{}));
   return res.json({saved:true});
 });
-router.get("/chat/token", requireStaff, (req: AuthRequest, res) => {
-  if (!canUseStaffChat(req.userId!)) return res.status(403).json({ error: "Staff access required." });
+router.get("/chat/token", requireStaff,  async (req: AuthRequest, res) => {
+  if (!(await canUseStaffChat(req.userId!))) return res.status(403).json({ error: "Staff access required." });
   return res.json({ token: jwt.sign({ type: "staff-chat", userId: req.userId }, jwtSecret, { algorithm: "HS256", expiresIn: "60s" }) });
 });
-router.get("/chat", requireStaff, (_req, res) => {
-  const rows = db.prepare(`SELECT m.id, u.username, m.message, m.created_at
+router.get("/chat", requireStaff,  async (_req, res) => {
+  const rows = (await db.prepare(`SELECT m.id, u.username, m.message, m.created_at
     FROM staff_chat_messages m JOIN users u ON u.id = m.user_id
-    ORDER BY m.id DESC LIMIT 50`).all();
+    ORDER BY m.id DESC LIMIT 50`).all());
   return res.json({ messages: rows.reverse() });
 });
-router.post("/chat", requireStaff, (req: AuthRequest, res) => {
+router.post("/chat", requireStaff,  async (req: AuthRequest, res) => {
   const userId = req.userId!;
   const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   if (!message || message.length > 1000) return res.status(400).json({ error: "Message must contain 1–1000 characters." });
-  const send = db.transaction(() => {
-    const last = db.prepare("SELECT created_at FROM staff_chat_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(userId) as {created_at: string} | undefined;
+  const send = db.transaction( async () => {
+    const last = (await db.prepare("SELECT created_at FROM staff_chat_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(userId)) as {created_at: string} | undefined;
     if (last && Date.now() - Date.parse(last.created_at) < 2000) return null;
-    return db.prepare("INSERT INTO staff_chat_messages(user_id, message, created_at) VALUES (?, ?, ?)").run(userId, message, new Date().toISOString());
+    return (await db.prepare("INSERT INTO staff_chat_messages(user_id, message, created_at) VALUES (?, ?, ?)").run(userId, message, new Date().toISOString()));
   });
-  const result = send();
+  const result = (await send());
   if (!result) return res.status(429).json({ error: "Please wait before sending another message." });
-  broadcastStaffChat();
+  (await broadcastStaffChat());
   return res.status(201).json({ id: Number(result.lastInsertRowid) });
 });
 export default router;

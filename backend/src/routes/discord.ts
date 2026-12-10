@@ -190,26 +190,26 @@ router.get("/discord/callback", async (req, res) => {
 
     const email = discordUser.email.toLowerCase();
 
-    let user = db
+    let user = (await db
       .prepare("SELECT * FROM users WHERE discord_id = ?")
-      .get(discordUser.id) as any;
+      .get(discordUser.id)) as any;
 
     if (!user) {
-      user = db
+      user = (await db
         .prepare("SELECT * FROM users WHERE email = ?")
-        .get(email) as any;
+        .get(email)) as any;
 
       if (user) {
         if (user.discord_id && user.discord_id !== discordUser.id) {
           return res.redirect(frontendRedirect("/login?error=discord_account_conflict"));
         }
-        db.prepare(
+        (await db.prepare(
           "UPDATE users SET discord_id = ?, updated_at = ? WHERE id = ?"
-        ).run(discordUser.id, new Date().toISOString(), user.id);
+        ).run(discordUser.id, new Date().toISOString(), user.id));
 
-        user = db
+        user = (await db
           .prepare("SELECT * FROM users WHERE id = ?")
-          .get(user.id) as any;
+          .get(user.id)) as any;
       }
     }
 
@@ -224,7 +224,7 @@ router.get("/discord/callback", async (req, res) => {
       let counter = 1;
 
       while (
-        db.prepare("SELECT id FROM users WHERE username = ?").get(username)
+        (await db.prepare("SELECT id FROM users WHERE username = ?").get(username))
       ) {
         username = `${baseUsername}${counter++}`;
       }
@@ -235,17 +235,17 @@ router.get("/discord/callback", async (req, res) => {
       );
       const now = new Date().toISOString();
 
-      const result = db.prepare(`
+      const result = (await db.prepare(`
         INSERT INTO users (
           email, username, password_hash, discord_id,
           plan, role, created_at, updated_at
         )
         VALUES (?, ?, ?, ?, 'free', 'user', ?, ?)
-      `).run(email, username, passwordHash, discordUser.id, now, now);
+      `).run(email, username, passwordHash, discordUser.id, now, now));
 
-      user = db
+      user = (await db
         .prepare("SELECT * FROM users WHERE id = ?")
-        .get(result.lastInsertRowid) as any;
+        .get(result.lastInsertRowid)) as any;
     }
 
     if (!user) {

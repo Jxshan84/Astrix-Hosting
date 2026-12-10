@@ -6,7 +6,7 @@ import express from "express";
 import jwt from "jsonwebtoken";
 import type Database from "better-sqlite3";
 import BetterSqlite from "better-sqlite3";
-import { db as database } from "../db/database.js";
+import { db } from "../db/database.js";
 import { runMigrations } from "../db/migrations.js";
 import { frontendUrl } from "../config.js";
 import adminRouter from "./admin.js";
@@ -25,7 +25,7 @@ import { requireAuth, requireUnrestrictedAccount } from "../middleware/auth.js";
 import * as dockerFiles from "../services/dockerFileService.js";
 import type { ServerProvider } from "../services/serverProvider.js";
 
-const db: Database.Database = database;
+
 const secret = process.env.JWT_SECRET || "";
 let server: Server | undefined;
 let baseUrl = "";
@@ -124,16 +124,16 @@ before(async () => {
     INSERT INTO users (email, username, password_hash, plan, role, created_at, updated_at)
     VALUES (?, ?, 'test-hash', 'free', ?, ?, ?)
   `);
-  addUser.run("owner@example.test", "owner", "user", now, now);
-  addUser.run("staff@example.test", "staff", "owner", now, now);
-  addUser.run("member@example.test", "member", "user", now, now);
-  addUser.run("outsider@example.test", "outsider", "user", now, now);
-  addUser.run("allocation-race@example.test", "allocation-race", "user", now, now);
-  addUser.run("provision-failure@example.test", "provision-failure", "user", now, now);
-  addUser.run("host-capacity@example.test", "host-capacity", "user", now, now);
-  db.prepare("UPDATE users SET discord_id = ? WHERE id = 2").run("12345678901234567");
-  db.prepare("UPDATE users SET discord_id = ? WHERE id = 3").run("12345678901234568");
-  db.prepare("UPDATE users SET discord_id = ? WHERE id = 4").run("12345678901234569");
+  (await addUser.run("owner@example.test", "owner", "user", now, now));
+  (await addUser.run("staff@example.test", "staff", "owner", now, now));
+  (await addUser.run("member@example.test", "member", "user", now, now));
+  (await addUser.run("outsider@example.test", "outsider", "user", now, now));
+  (await addUser.run("allocation-race@example.test", "allocation-race", "user", now, now));
+  (await addUser.run("provision-failure@example.test", "provision-failure", "user", now, now));
+  (await addUser.run("host-capacity@example.test", "host-capacity", "user", now, now));
+  (await db.prepare("UPDATE users SET discord_id = ? WHERE id = 2").run("12345678901234567"));
+  (await db.prepare("UPDATE users SET discord_id = ? WHERE id = 3").run("12345678901234568"));
+  (await db.prepare("UPDATE users SET discord_id = ? WHERE id = 4").run("12345678901234569"));
 
   const app = express();
   app.use(express.json({ limit: "100kb" }), cookieParser());
@@ -169,7 +169,7 @@ after(async () => {
       server?.close((error) => error ? reject(error) : resolve());
     });
   }
-  db.close();
+  (await db.close());
 });
 
 test("billing is owner-controlled and fails closed without test credentials", async () => {
@@ -181,14 +181,14 @@ test("billing is owner-controlled and fails closed without test credentials", as
 });
 test("workload monitoring does not reveal another user's server", async () => {
   const now=new Date().toISOString(),id="11111111-1111-4111-8111-111111111111";
-  db.prepare("INSERT INTO servers(id,owner_user_id,name,type,container_name,created_at) VALUES (?,3,'sandbox','node',?,?)").run(id,"astrix-"+id,now);
+  (await db.prepare("INSERT INTO servers(id,owner_user_id,name,type,container_name,created_at) VALUES (?,3,'sandbox','node',?,?)").run(id,"astrix-"+id,now));
   try {
     assert.equal((await request("/api/workloads/"+id,4)).response.status,404);
     assert.equal((await request("/api/workloads/"+id+"/credential",4)).response.status,404);
     assert.deepEqual((await request("/api/workloads/"+id+"/credential",3)).data,{available:false,stored:false,updatedAt:null});
     assert.equal((await request("/api/workloads/"+id+"/credential",3,{method:"PUT",body:{token:"test-only-credential-value"}})).response.status,503);
     assert.equal((await request("/api/workloads/"+id+"/start",3,{method:"POST"})).response.status,503);
-  }finally{db.prepare("DELETE FROM servers WHERE id=?").run(id);}
+  }finally{(await db.prepare("DELETE FROM servers WHERE id=?").run(id));}
 });
 test("internal support protects private requests, staff notes, assignments and premium creation",async()=>{
   const body={kind:"standard",subject:"Test support issue",category:"hosting",message:"Please investigate"};
@@ -202,7 +202,7 @@ test("internal support protects private requests, staff notes, assignments and p
     assert.equal((await request(path,4)).response.status,404);
     assert.equal((await request(path+"/notes",3,{method:"POST",body:{message:"private"}})).response.status,403);
     assert.equal((await request(path+"/assignment",1,{method:"PATCH",body:{userId:4}})).response.status,400);
-    db.prepare("INSERT OR IGNORE INTO staff_permissions(user_id,permission,granted_by,created_at) VALUES (2,'support_review',1,?)").run(new Date().toISOString());
+    (await db.prepare("INSERT OR IGNORE INTO staff_permissions(user_id,permission,granted_by,created_at) VALUES (2,'support_review',1,?)").run(new Date().toISOString()));
     assert.equal((await request(path+"/assignment",1,{method:"PATCH",body:{userId:2}})).response.status,200);
     assert.equal((await request(path+"/notes",2,{method:"POST",body:{message:"staff-only investigation"}})).response.status,201);
     assert.equal((await request(path+"/messages",2,{method:"POST",body:{message:"Support response"}})).response.status,201);
@@ -221,8 +221,8 @@ test("internal support protects private requests, staff notes, assignments and p
     assert.equal((await fetch(baseUrl+path+"/attachments/"+file,{headers:{Cookie:session(4)}})).status,404);
     const download=await fetch(baseUrl+path+"/attachments/"+file,{headers:{Cookie:session(3)}});
     assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),png);
-    db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run();
-    assert.equal((db.prepare("SELECT assigned_user_id FROM tickets WHERE ticket_code=?").get(code) as {assigned_user_id:number|null}).assigned_user_id,null);
+    (await db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run());
+    assert.equal(((await db.prepare("SELECT assigned_user_id FROM tickets WHERE ticket_code=?").get(code)) as {assigned_user_id:number|null}).assigned_user_id,null);
     assert.equal((await request("/api/tickets/staff/queue",2)).response.status,403);
     assert.equal((await request(path,2)).response.status,404);
     const invalidBug=await request("/api/tickets",3,{method:"POST",body:{...body,kind:"bug"}});
@@ -231,21 +231,21 @@ test("internal support protects private requests, staff notes, assignments and p
     assert.equal(bug.response.status,201);
     const bugCode=(bug.data.ticket as {ticketCode:string}).ticketCode;
     assert.equal((await request("/api/tickets/"+bugCode+"/status",1,{method:"PATCH",body:{status:"resolved"}})).response.status,200);
-    assert.ok(db.prepare("SELECT 1 FROM notifications WHERE user_id=3 AND title='Bug resolved'").get());
-    db.prepare("UPDATE users SET plan='premium' WHERE id=4").run();
+    assert.ok((await db.prepare("SELECT 1 FROM notifications WHERE user_id=3 AND title='Bug resolved'").get()));
+    (await db.prepare("UPDATE users SET plan='premium' WHERE id=4").run());
     const premium=await request("/api/tickets",4,{method:"POST",body:{...body,kind:"premium"}});
     assert.equal(premium.response.status,201);
     const premiumPath="/api/tickets/"+(premium.data.ticket as {ticketCode:string}).ticketCode;
-    db.prepare("UPDATE users SET plan='free' WHERE id=4").run();
+    (await db.prepare("UPDATE users SET plan='free' WHERE id=4").run());
     assert.equal((await request(premiumPath,4)).data.canParticipate,false);
     assert.equal((await request(premiumPath+"/messages",4,{method:"POST",body:{message:"downgraded"}})).response.status,403);
     assert.equal((await request(premiumPath,3)).response.status,404);
   }finally{
-    db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run();
-    db.prepare("UPDATE users SET plan='free' WHERE id=4").run();
-    db.prepare("DELETE FROM ticket_messages WHERE ticket_id IN (SELECT id FROM tickets WHERE subject=?)").run(body.subject);
-    db.prepare("DELETE FROM tickets WHERE subject=?").run(body.subject);
-    db.prepare("DELETE FROM notifications WHERE user_id=3 AND title IN ('Support reply','Support status updated','Bug resolved')").run();
+    (await db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run());
+    (await db.prepare("UPDATE users SET plan='free' WHERE id=4").run());
+    (await db.prepare("DELETE FROM ticket_messages WHERE ticket_id IN (SELECT id FROM tickets WHERE subject=?)").run(body.subject));
+    (await db.prepare("DELETE FROM tickets WHERE subject=?").run(body.subject));
+    (await db.prepare("DELETE FROM notifications WHERE user_id=3 AND title IN ('Support reply','Support status updated','Bug resolved')").run());
   }
 });
 
@@ -361,8 +361,8 @@ test("Google OAuth validates its callback, preserves state, links the account, a
     const token = sessionCookie.match(/astrix_session=([^;]+)/)?.[1];
     assert.ok(token);
     const sessionPayload = jwt.verify(token, secret) as { userId: number };
-    const account = db.prepare("SELECT email, google_id FROM users WHERE id = ?")
-      .get(sessionPayload.userId) as { email: string; google_id: string };
+    const account = (await db.prepare("SELECT email, google_id FROM users WHERE id = ?")
+      .get(sessionPayload.userId)) as { email: string; google_id: string };
     assert.deepEqual(account, {
       email: "google-oauth@example.test",
       google_id: "google-sub-test",
@@ -426,7 +426,7 @@ test("welcome rewards validate eligibility, idempotency, concurrency, and expiry
   assert.equal((history.data.claims as unknown[]).length, 2);
 
   const couponCode = "ASTRIX-LEGACY-QUOTE-TEST";
-  db.prepare("UPDATE welcome_reward_claims SET coupon_code = ? WHERE user_id = 3").run(couponCode);
+  (await db.prepare("UPDATE welcome_reward_claims SET coupon_code = ? WHERE user_id = 3").run(couponCode));
   const publicClaim = await request("/api/welcome/claim", 3);
   assert.equal((publicClaim.data.claim as { couponCode: string | null }).couponCode, null);
   const quote = await request("/api/welcome/quote", 3, {
@@ -498,7 +498,7 @@ test("staff permissions are explicit, staff cannot access owner controls, and an
       audience: "all_users",
     },
   });
-  const expectedRecipients = (db.prepare("SELECT id FROM users ORDER BY id").all() as { id: number }[]).map(user => user.id);
+  const expectedRecipients = ((await db.prepare("SELECT id FROM users ORDER BY id").all()) as { id: number }[]).map(user => user.id);
   assert.equal(preview.data.recipientCount, expectedRecipients.length);
   assert.ok(expectedRecipients.length >= 7);
 
@@ -520,8 +520,8 @@ test("staff permissions are explicit, staff cannot access owner controls, and an
   });
   assert.equal(duplicate.response.status, 409);
   assert.equal(
-    (db.prepare("SELECT COUNT(*) AS count FROM announcement_deliveries WHERE announcement_id = ?")
-      .get(id) as { count: number }).count,
+    ((await db.prepare("SELECT COUNT(*) AS count FROM announcement_deliveries WHERE announcement_id = ?")
+      .get(id)) as { count: number }).count,
     expectedRecipients.length
   );
 
@@ -563,9 +563,9 @@ test("server audience targets distinct server owners and requires exact confirma
     INSERT INTO servers (id, owner_user_id, name, type, container_name, created_at)
     VALUES (?, ?, ?, 'node', ?, ?)
   `);
-  addServer.run("server-1", 3, "first", "astrix-server-1", now);
-  addServer.run("server-2", 3, "second", "astrix-server-2", now);
-  addServer.run("server-3", 4, "third", "astrix-server-3", now);
+  (await addServer.run("server-1", 3, "first", "astrix-server-1", now));
+  (await addServer.run("server-2", 3, "second", "astrix-server-2", now));
+  (await addServer.run("server-3", 4, "third", "astrix-server-3", now));
 
   const body = {
     title: "Server maintenance",
@@ -640,7 +640,7 @@ test("restrictions are enforced in middleware; eligible appeals accept safe evid
   assert.equal(allowed.response.status, 200);
 
   const auditMutation = db.prepare("UPDATE audit_log SET event_type = 'changed' WHERE event_type = 'appeal.approved'");
-  assert.throws(() => auditMutation.run(), /append-only/);
+  await assert.rejects(async () => (await auditMutation.run()), /append-only|immutable/);
 });
 
 test("bot sync failures return safe responses and do not disclose configuration", async () => {
@@ -761,8 +761,8 @@ test("bot staff authorization, incident records, and security outbox are backend
   });
   assert.equal(exemptDestructive.status, 201);
   assert.equal(
-    (db.prepare("SELECT actor_user_id FROM security_incidents WHERE evidence_ref = ?")
-      .get(exemptDestructiveEvidence) as { actor_user_id: number }).actor_user_id,
+    ((await db.prepare("SELECT actor_user_id FROM security_incidents WHERE evidence_ref = ?")
+      .get(exemptDestructiveEvidence)) as { actor_user_id: number }).actor_user_id,
     4
   );
   const removeExemption = await request("/api/admin/security/exemptions/4", 1, { method: "DELETE" });
@@ -787,8 +787,8 @@ test("bot staff authorization, incident records, and security outbox are backend
   assert.equal(unlinkedActorIncident.status, 201);
   const { incidentId } = await unlinkedActorIncident.json() as { incidentId: number };
   assert.equal(
-    (db.prepare("SELECT actor_user_id FROM security_incidents WHERE evidence_ref = ?")
-      .get(unlinkedActorEvidence) as { actor_user_id: number | null }).actor_user_id,
+    ((await db.prepare("SELECT actor_user_id FROM security_incidents WHERE evidence_ref = ?")
+      .get(unlinkedActorEvidence)) as { actor_user_id: number | null }).actor_user_id,
     null
   );
   const falsePositiveReview = await request(`/api/admin/incidents/${incidentId}`, 1, {
@@ -797,13 +797,13 @@ test("bot staff authorization, incident records, and security outbox are backend
   });
   assert.equal(falsePositiveReview.response.status, 200);
   assert.equal(
-    (db.prepare("SELECT status FROM security_incidents WHERE id = ?")
-      .get(incidentId) as { status: string }).status,
+    ((await db.prepare("SELECT status FROM security_incidents WHERE id = ?")
+      .get(incidentId)) as { status: string }).status,
     "dismissed"
   );
   assert.ok(
-    (db.prepare("SELECT COUNT(*) AS count FROM bot_outbox WHERE event_type = 'security_incident'")
-      .get() as { count: number }).count > 0
+    ((await db.prepare("SELECT COUNT(*) AS count FROM bot_outbox WHERE event_type = 'security_incident'")
+      .get()) as { count: number }).count > 0
   );
 });
 
@@ -845,8 +845,8 @@ test("Discord appeal submission requires a linked restricted account and lifts r
   assert.equal(decision.status, 200);
   assert.equal((await request("/restricted", 4)).response.status, 200);
   assert.ok(
-    (db.prepare("SELECT COUNT(*) AS count FROM notifications WHERE appeal_id = ?")
-      .get(appealId) as { count: number }).count > 0
+    ((await db.prepare("SELECT COUNT(*) AS count FROM notifications WHERE appeal_id = ?")
+      .get(appealId)) as { count: number }).count > 0
   );
 });
 
@@ -872,8 +872,8 @@ test("premium sync validates its shared-secret feature and synchronizes a linked
   assert.equal(synced.status, 200);
   assert.equal((await synced.json() as { plan: string }).plan, "pro");
   assert.equal(
-    (db.prepare("SELECT plan FROM users WHERE discord_id = ?")
-      .get("12345678901234568") as { plan: string }).plan,
+    ((await db.prepare("SELECT plan FROM users WHERE discord_id = ?")
+      .get("12345678901234568")) as { plan: string }).plan,
     "pro"
   );
 });
@@ -922,11 +922,11 @@ test("server catalog reports provider unavailability and atomic reservations enf
   ]);
   assert.deepEqual(attempts.map(({ response }) => response.status).sort(), [201, 403]);
   assert.equal(
-    (db.prepare("SELECT COUNT(*) AS count FROM server_allocations WHERE owner_user_id = 5").get() as { count: number }).count,
+    ((await db.prepare("SELECT COUNT(*) AS count FROM server_allocations WHERE owner_user_id = 5").get()) as { count: number }).count,
     0
   );
   assert.equal(
-    (db.prepare("SELECT COUNT(*) AS count FROM servers WHERE owner_user_id = 5").get() as { count: number }).count,
+    ((await db.prepare("SELECT COUNT(*) AS count FROM servers WHERE owner_user_id = 5").get()) as { count: number }).count,
     1
   );
 });
@@ -934,7 +934,7 @@ test("server catalog reports provider unavailability and atomic reservations enf
 test("server reservations reject plans larger than real remaining host capacity", async () => {
   providerCpuCount = 2;
   providerMemoryBytes = 4 * 1024 * 1024 * 1024;
-  db.prepare("UPDATE users SET plan = 'pro' WHERE id = 7").run();
+  (await db.prepare("UPDATE users SET plan = 'pro' WHERE id = 7").run());
   const result = await request("/api/servers", 7, {
     method: "POST",
     body: { name: "exceeds-host-capacity" },
@@ -942,7 +942,7 @@ test("server reservations reject plans larger than real remaining host capacity"
   assert.equal(result.response.status, 409);
   assert.match(String(result.data.error), /insufficient unallocated CPU or memory/);
   assert.equal(
-    (db.prepare("SELECT COUNT(*) AS count FROM server_allocations WHERE owner_user_id = 7").get() as { count: number }).count,
+    ((await db.prepare("SELECT COUNT(*) AS count FROM server_allocations WHERE owner_user_id = 7").get()) as { count: number }).count,
     0
   );
   providerCpuCount = 8;
@@ -958,11 +958,11 @@ test("failed provider provisioning releases the server reservation", async () =>
     });
     assert.equal(result.response.status, 500, JSON.stringify(result.data));
     assert.equal(
-      (db.prepare("SELECT COUNT(*) AS count FROM server_allocations WHERE owner_user_id = 6").get() as { count: number }).count,
+      ((await db.prepare("SELECT COUNT(*) AS count FROM server_allocations WHERE owner_user_id = 6").get()) as { count: number }).count,
       0
     );
     assert.equal(
-      (db.prepare("SELECT COUNT(*) AS count FROM servers WHERE owner_user_id = 6").get() as { count: number }).count,
+      ((await db.prepare("SELECT COUNT(*) AS count FROM servers WHERE owner_user_id = 6").get()) as { count: number }).count,
       0
     );
   } finally {
@@ -979,16 +979,16 @@ test("an unverified provider resource keeps its allocation reserved after failur
       body: { name: "unverified-provider-resource" },
     });
     assert.equal(result.response.status, 500);
-    const reservation = db.prepare(`
+    const reservation = (await db.prepare(`
       SELECT server_id FROM server_allocations WHERE owner_user_id = 6
-    `).get() as { server_id: string };
+    `).get()) as { server_id: string };
     assert.ok(fakeProvisionedResources.has(reservation.server_id));
     assert.equal(
-      (db.prepare("SELECT COUNT(*) AS count FROM server_allocations WHERE owner_user_id = 6").get() as { count: number }).count,
+      ((await db.prepare("SELECT COUNT(*) AS count FROM server_allocations WHERE owner_user_id = 6").get()) as { count: number }).count,
       1
     );
     fakeProvisionedResources.delete(reservation.server_id);
-    db.prepare("DELETE FROM server_allocations WHERE server_id = ?").run(reservation.server_id);
+    (await db.prepare("DELETE FROM server_allocations WHERE server_id = ?").run(reservation.server_id));
   } finally {
     failServerProvision = false;
     leaveResourceAfterProvisionFailure = false;
@@ -1003,10 +1003,10 @@ test("server file paths reject traversal and absolute paths before provider acce
 });
 
 test("server details are limited to their authenticated owner", async () => {
-  db.prepare(`
+  (await db.prepare(`
     INSERT INTO servers (id, owner_user_id, name, type, container_name, created_at)
     VALUES (?, ?, ?, ?, ?, ?)
-  `).run("owned-server", 3, "Owned", "node", "astrix-owned-server", new Date().toISOString());
+  `).run("owned-server", 3, "Owned", "node", "astrix-owned-server", new Date().toISOString()));
   const owner = await request("/api/servers/owned-server", 3);
   assert.equal(owner.response.status, 200);
   const otherAccount = await request("/api/servers/owned-server", 4, {
