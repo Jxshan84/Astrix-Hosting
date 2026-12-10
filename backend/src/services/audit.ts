@@ -15,29 +15,31 @@ export  async function recordAudit(
   targetUserId: number | null,
   details: Record<string, unknown>
 ) {
-  const createdAt = new Date().toISOString();
-  (await db.prepare(`
-    INSERT INTO audit_log (
-      event_id, actor_user_id, event_type, target_user_id, details_json, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?)
-  `).run(
-    randomUUID(),
-    actorUserId,
-    eventType,
-    targetUserId,
-    JSON.stringify(details),
-    createdAt
-  ));
-  if (
-    eventType.startsWith("security.") &&
-    eventType !== "security.discord_delivery_failed"
-  ) {
-    (await enqueueBotEvent("security_incident", {
-      eventType,
+  await db.transaction(async()=>{
+    const createdAt = new Date().toISOString();
+    (await db.prepare(`
+      INSERT INTO audit_log (
+        event_id, actor_user_id, event_type, target_user_id, details_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      randomUUID(),
       actorUserId,
+      eventType,
       targetUserId,
-      details,
-      createdAt,
-    }));
-  }
+      JSON.stringify(details),
+      createdAt
+    ));
+    if (
+      eventType.startsWith("security.") &&
+      eventType !== "security.discord_delivery_failed"
+    ) {
+      (await enqueueBotEvent("security_incident", {
+        eventType,
+        actorUserId,
+        targetUserId,
+        details,
+        createdAt,
+      }));
+    }
+  }).immediate();
 }

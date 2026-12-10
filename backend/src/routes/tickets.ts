@@ -125,13 +125,26 @@ router.patch("/:code/assignment",requireStaff,limit("assign",30), async (req:Aut
   const t=(await lookup(req,res));if(!t)return;
   const assignee=req.body?.userId;
   if(assignee!==null&&(!Number.isSafeInteger(assignee)||!(await authorizedStaff(assignee))))return res.status(400).json({error:"Choose an authorized support staff member."});
-  (await db.transaction( async ()=>{(await db.prepare("UPDATE tickets SET assigned_user_id=? WHERE id=?").run(assignee,t.id));(await event(t,req.userId!,"assignment",assignee===null?"Unassigned":"Assigned to staff #"+assignee,true));}).immediate());
+  const assigned=await db.transaction(async()=>{
+    if(!await authorizedStaff(req.userId!))return "forbidden";
+    if(assignee!==null&&!await authorizedStaff(assignee))return "invalid";
+    await db.prepare("UPDATE tickets SET assigned_user_id=? WHERE id=?").run(assignee,t.id);
+    await event(t,req.userId!,"assignment",assignee===null?"Unassigned":"Assigned to staff #"+assignee,true);
+    return "ok";
+  }).immediate();
+  if(assigned==="forbidden")return res.status(403).json({error:"Support staff permission required."});
+  if(assigned==="invalid")return res.status(400).json({error:"Choose an authorized support staff member."});
   return res.json({success:true});
 });
 router.post("/:code/notes",requireStaff,limit("note",30), async (req:AuthRequest,res)=>{
   const t=(await lookup(req,res));if(!t)return;
   const note=boundedText(req.body?.message,5000);if(!note)return res.status(400).json({error:"Invalid internal note."});
-  (await db.transaction( async ()=>(await event(t,req.userId!,"note",note,true))).immediate());return res.status(201).json({success:true});
+  const saved=await db.transaction(async()=>{
+    if(!await authorizedStaff(req.userId!))return false;
+    await event(t,req.userId!,"note",note,true);return true;
+  }).immediate();
+  if(!saved)return res.status(403).json({error:"Support staff permission required."});
+  return res.status(201).json({success:true});
 });
 router.post("/:code/attachments",limit("upload",10),raw({type:["image/png","image/jpeg","image/webp","application/pdf"],limit:maxAttachmentBytes}), async (req:AuthRequest,res)=>{
   const t=(await lookup(req,res));if(!t||!(await requireParticipation(req,res,t)))return;

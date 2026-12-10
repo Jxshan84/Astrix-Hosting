@@ -183,6 +183,7 @@ router.post("/register", async (req, res) => {
       user: (await publicUser(user)),
     });
   } catch (error) {
+    if (error instanceof Error && (("code" in error && error.code === "23505") || error.message.includes("UNIQUE constraint failed"))) return res.status(409).json({error:"An account with that email or username already exists."});
     console.error("Registration error:", error);
 
     return res.status(500).json({
@@ -242,50 +243,32 @@ router.post("/login", async (req, res) => {
           "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
         );
 
-    if (!user || !validPassword) {
-      const threshold = security?.login_failure_threshold ?? 10;
-      const lockoutMinutes = security?.login_lockout_minutes ?? 15;
-      const withinWindow = attempts &&
-        now.getTime() - new Date(attempts.window_started_at).getTime() < 15 * 60_000;
-      const failures = withinWindow ? attempts.failure_count + 1 : 1;
-      const blockedUntil = security?.automation_enabled && failures >= threshold
-        ? new Date(now.getTime() + lockoutMinutes * 60_000).toISOString()
-        : null;
-      (await db.prepare(`
-        INSERT INTO login_attempts (remote_hash, failure_count, window_started_at, blocked_until)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(remote_hash) DO UPDATE SET
-          failure_count = excluded.failure_count,
-          window_started_at = CASE
-            WHEN login_attempts.window_started_at <= ? THEN excluded.window_started_at
-            ELSE login_attempts.window_started_at
-          END,
-          blocked_until = excluded.blocked_until
-      `).run(
-        remoteHash,
-        failures,
-        withinWindow ? attempts.window_started_at : now.toISOString(),
-        blockedUntil,
-        new Date(now.getTime() - 15 * 60_000).toISOString()
-      ));
-      if (blockedUntil) {
-        const incident = (await db.prepare(`
-          INSERT INTO security_incidents
-            (incident_type, evidence_ref, action_taken, created_at)
-          VALUES ('repeated_login_failures', ?, 'temporary_ip_rate_limit', ?)
-        `).run(`login-attempt-hash:${remoteHash.slice(0, 16)}`, now.toISOString()));
-        (await recordAudit("security.login_rate_limited", null, null, {
-          incidentId: Number(incident.lastInsertRowid),
-          threshold,
-          lockoutMinutes,
-        }));
+    // Re-read and update the counter under the writer transaction after bcrypt.
+    // Parallel attempts must not overwrite one another or bypass an active lockout.
+    const outcome=await db.transaction(async()=>{
+      const instant=new Date();
+      const currentSecurity=await db.prepare("SELECT automation_enabled,login_failure_threshold,login_lockout_minutes FROM security_settings WHERE id=1").get() as {automation_enabled:number;login_failure_threshold:number;login_lockout_minutes:number}|undefined;
+      const latest=await db.prepare("SELECT failure_count,window_started_at,blocked_until FROM login_attempts WHERE remote_hash=?").get(remoteHash) as {failure_count:number;window_started_at:string;blocked_until:string|null}|undefined;
+      if(currentSecurity?.automation_enabled&&latest?.blocked_until&&latest.blocked_until>instant.toISOString())return "blocked" as const;
+      if(user&&validPassword){
+        await db.prepare("DELETE FROM login_attempts WHERE remote_hash=?").run(remoteHash);
+        return "authenticated" as const;
       }
-      return res.status(401).json({
-        error: "Invalid email or password.",
-      });
-    }
+      const threshold=currentSecurity?.login_failure_threshold??10;
+      const lockoutMinutes=currentSecurity?.login_lockout_minutes??15;
+      const withinWindow=Boolean(latest&&instant.getTime()-Date.parse(latest.window_started_at)<15*60_000);
+      const failures=withinWindow?latest!.failure_count+1:1;
+      const blockedUntil=currentSecurity?.automation_enabled&&failures>=threshold?new Date(instant.getTime()+lockoutMinutes*60_000).toISOString():null;
+      await db.prepare("INSERT INTO login_attempts(remote_hash,failure_count,window_started_at,blocked_until) VALUES (?,?,?,?) ON CONFLICT(remote_hash) DO UPDATE SET failure_count=excluded.failure_count,window_started_at=excluded.window_started_at,blocked_until=excluded.blocked_until").run(remoteHash,failures,withinWindow?latest!.window_started_at:instant.toISOString(),blockedUntil);
+      if(blockedUntil){
+        const incident=await db.prepare("INSERT INTO security_incidents(incident_type,evidence_ref,action_taken,created_at) VALUES ('repeated_login_failures',?,'temporary_ip_rate_limit',?)").run("login-attempt-hash:"+remoteHash.slice(0,16),instant.toISOString());
+        await recordAudit("security.login_rate_limited",null,null,{incidentId:Number(incident.lastInsertRowid),threshold,lockoutMinutes});
+      }
+      return "invalid" as const;
+    }).immediate();
+    if(outcome==="blocked")return res.status(429).json({error:"Too many sign-in attempts. Try again later."});
+    if(outcome!=="authenticated"||!user)return res.status(401).json({error:"Invalid email or password."});
 
-    (await db.prepare("DELETE FROM login_attempts WHERE remote_hash = ?").run(remoteHash));
     const token = createToken(user);
 
     setSessionCookie(res, token);

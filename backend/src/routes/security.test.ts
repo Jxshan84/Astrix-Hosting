@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { createServer, type Server } from "node:http";
+import { createHmac } from "node:crypto";
 import cookieParser from "cookie-parser";
 import express from "express";
 import jwt from "jsonwebtoken";
@@ -19,9 +20,9 @@ import welcomeRouter from "./welcome.js";
 import workspaceRouter from "./workspace.js";
 import ticketsRouter from "./tickets.js";
 import workloadsRouter from "./workloads.js";
-import billingRouter from "./billing.js";
+import billingRouter, {stripeWebhook} from "./billing.js";
 import { createServerRouter } from "./servers.js";
-import { requireAuth, requireUnrestrictedAccount } from "../middleware/auth.js";
+import { requireAuth, requireUnrestrictedAccount, rateLimitUserAction } from "../middleware/auth.js";
 import * as dockerFiles from "../services/dockerFileService.js";
 import type { ServerProvider } from "../services/serverProvider.js";
 
@@ -136,6 +137,7 @@ before(async () => {
   (await db.prepare("UPDATE users SET discord_id = ? WHERE id = 4").run("12345678901234569"));
 
   const app = express();
+  app.post("/api/billing/stripe/webhook",express.raw({type:"application/json"}),stripeWebhook);
   app.use(express.json({ limit: "100kb" }), cookieParser());
   app.use("/api/auth", authRouter);
   app.use("/api/admin", adminRouter);
@@ -149,6 +151,7 @@ before(async () => {
   app.use("/api/workloads", workloadsRouter);
   app.use("/api/billing", billingRouter);
   app.use("/api/servers", createServerRouter(testProvider));
+  app.post("/fixture-rate",requireAuth,rateLimitUserAction("fixture_concurrent"),(_req,res)=>res.json({ok:true}));
   app.get("/restricted", requireAuth, requireUnrestrictedAccount, (_req, res) => {
     res.json({ allowed: true });
   });
@@ -179,6 +182,72 @@ test("billing is owner-controlled and fails closed without test credentials", as
   assert.equal((await request("/api/billing/checkout",3,{method:"POST",body:{plan:"starter",coupon:"TESTCOUPON"}})).response.status,503);
   assert.equal((await request("/api/billing/coupons",3)).response.status,403);
 });
+
+test("signed test checkout persists the billing ledger without granting paid entitlements", async()=>{
+  const envKeys=["ASTRIX_BILLING_TEST_MODE","STRIPE_TEST_SECRET_KEY","STRIPE_TEST_WEBHOOK_SECRET"] as const;
+  const previous=new Map(envKeys.map(key=>[key,process.env[key]]));
+  const originalFetch=globalThis.fetch;
+  const secret="whsec_fixture_only_not_a_provider_secret";
+  process.env.ASTRIX_BILLING_TEST_MODE="true";
+  process.env.STRIPE_TEST_SECRET_KEY="sk_test_fixture_only_not_a_provider_secret";
+  process.env.STRIPE_TEST_WEBHOOK_SECRET=secret;
+  let orderId="";
+  globalThis.fetch=async(input,init)=>{
+    const url=input instanceof Request?input.url:String(input);
+    if(url!=="https://api.stripe.com/v1/checkout/sessions")return originalFetch(input,init);
+    const form=new URLSearchParams(String(init?.body));
+    orderId=form.get("metadata[astrix_order_id]")||"";
+    assert.ok(orderId);assert.equal(form.get("line_items[0][price_data][unit_amount]"),"4410");
+    assert.equal(new Headers(init?.headers).get("idempotency-key"),orderId);
+    return Response.json({id:"cs_test_astrix_fixture",url:"https://checkout.stripe.com/c/pay/cs_test_astrix_fixture",livemode:false});
+  };
+  try{
+    const checkout=await request("/api/billing/checkout",3,{method:"POST",body:{plan:"starter",coupon:"TESTCOUPON"}});
+    assert.equal(checkout.response.status,200);
+    assert.equal((await db.prepare("SELECT status FROM billing_orders WHERE id=?").get(orderId)).status,"pending");
+    assert.equal((await request("/api/billing/checkout",3,{method:"POST",body:{plan:"starter"}})).response.status,409);
+    const event=JSON.stringify({type:"checkout.session.completed",livemode:false,data:{object:{id:"cs_test_astrix_fixture",livemode:false,currency:"inr",amount_total:4410,mode:"payment",payment_status:"paid",metadata:{astrix_order_id:orderId}}}});
+    const timestamp=Math.floor(Date.now()/1000);
+    const signature="t="+timestamp+",v1="+createHmac("sha256",secret).update(timestamp+"."+event).digest("hex");
+    const webhook=(sig:string)=>originalFetch(baseUrl+"/api/billing/stripe/webhook",{method:"POST",headers:{"Content-Type":"application/json","stripe-signature":sig},body:event});
+    assert.equal((await webhook("invalid")).status,400);
+    assert.equal((await webhook(signature)).status,200);
+    assert.equal((await webhook(signature)).status,200);
+    const order=await db.prepare("SELECT status,amount,provider_session FROM billing_orders WHERE id=?").get(orderId);
+    assert.deepEqual(order,{status:"paid",amount:4410,provider_session:"cs_test_astrix_fixture"});
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type='billing.test_payment_confirmed'").get()).n,1);
+    assert.equal((await db.prepare("SELECT plan FROM users WHERE id=3").get()).plan,"free");
+    const list=await request("/api/billing",3);
+    assert.equal((list.data.orders as {id:string}[])[0].id,orderId);
+    assert.equal((await request("/api/billing",4)).data.orders instanceof Array,true);
+    assert.equal(((await request("/api/billing",4)).data.orders as unknown[]).length,0);
+  }finally{
+    globalThis.fetch=originalFetch;
+    for(const key of envKeys){const value=previous.get(key);if(value===undefined)delete process.env[key];else process.env[key]=value;}
+  }
+});
+
+test("concurrent login failures and action counters cannot lose increments",async()=>{
+  const settings=await db.prepare("SELECT automation_enabled,login_failure_threshold,login_lockout_minutes,spam_threshold_per_minute FROM security_settings WHERE id=1").get();
+  await db.prepare("UPDATE security_settings SET automation_enabled=1,login_failure_threshold=3,login_lockout_minutes=15,spam_threshold_per_minute=3 WHERE id=1").run();
+  try{
+    const login=()=>fetch(baseUrl+"/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:"unknown-fixture@example.test",password:"wrong-password"})});
+    const results=await Promise.all(Array.from({length:6},login));
+    assert.equal(results.filter(r=>r.status===401).length,3);
+    assert.equal(results.filter(r=>r.status===429).length,3);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM security_incidents WHERE incident_type='repeated_login_failures'").get()).n,1);
+    const actions=await Promise.all(Array.from({length:6},()=>request("/fixture-rate",4,{method:"POST"})));
+    assert.equal(actions.filter(r=>r.response.status===200).length,3);
+    assert.equal(actions.filter(r=>r.response.status===429).length,3);
+    assert.equal((await db.prepare("SELECT action_count FROM user_action_windows WHERE user_id=4 AND action='fixture_concurrent'").get()).action_count,6);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM security_incidents WHERE evidence_ref='user-action:fixture_concurrent:4'").get()).n,1);
+  }finally{
+    await db.prepare("UPDATE security_settings SET automation_enabled=?,login_failure_threshold=?,login_lockout_minutes=?,spam_threshold_per_minute=? WHERE id=1").run(settings.automation_enabled,settings.login_failure_threshold,settings.login_lockout_minutes,settings.spam_threshold_per_minute);
+    // This suite uses only a disposable fixture database.
+    await db.prepare("DELETE FROM login_attempts").run();
+  }
+});
+
 test("workload monitoring does not reveal another user's server", async () => {
   const now=new Date().toISOString(),id="11111111-1111-4111-8111-111111111111";
   (await db.prepare("INSERT INTO servers(id,owner_user_id,name,type,container_name,created_at) VALUES (?,3,'sandbox','node',?,?)").run(id,"astrix-"+id,now));
@@ -261,6 +330,13 @@ test("workspace separates staff and member access, with persistent idempotent pr
   assert.equal((await request("/api/workspace/lessons/member-start/complete", 3, { method: "POST" })).response.status, 200);
   const progress = await request("/api/workspace", 3);
   assert.equal(progress.data.xp, 25);
+  await db.prepare("INSERT OR IGNORE INTO staff_permissions(user_id,permission,granted_by,created_at) VALUES (2,'support_review',1,?)").run(new Date().toISOString());
+  try{
+    assert.equal((await request("/api/workspace/profiles/2",1,{method:"PUT",body:{title:"Support lead",perks:"Fixture perk"}})).response.status,200);
+    assert.equal((await request("/api/workspace/lessons/staff-safety/complete",2,{method:"POST"})).response.status,200);
+    const profile=await request("/api/workspace",2);assert.equal(profile.data.xp,25);assert.equal((profile.data.profile as {title:string}).title,"Support lead");
+  }finally{await db.prepare("DELETE FROM staff_permissions WHERE user_id=2 AND permission='support_review'").run();}
+  assert.equal((await request("/api/workspace/chat/token",2)).response.status,403);
   assert.equal((await request("/api/workspace/chat", 1, { method: "POST", body: { message: "Owner workspace check" } })).response.status, 201);
   assert.equal((await request("/api/workspace/chat", 1)).response.status, 200);
   assert.equal((await request("/api/workspace/chat", 3)).response.status, 403);

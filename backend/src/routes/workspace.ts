@@ -71,12 +71,14 @@ router.post("/chat", requireStaff,  async (req: AuthRequest, res) => {
   const userId = req.userId!;
   const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   if (!message || message.length > 1000) return res.status(400).json({ error: "Message must contain 1–1000 characters." });
-  const send = db.transaction( async () => {
+  const send = db.transaction(async () => {
+    if(!await canUseStaffChat(userId))return "forbidden" as const;
     const last = (await db.prepare("SELECT created_at FROM staff_chat_messages WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(userId)) as {created_at: string} | undefined;
     if (last && Date.now() - Date.parse(last.created_at) < 2000) return null;
     return (await db.prepare("INSERT INTO staff_chat_messages(user_id, message, created_at) VALUES (?, ?, ?)").run(userId, message, new Date().toISOString()));
   });
   const result = (await send());
+  if (result==="forbidden")return res.status(403).json({error:"Staff access required."});
   if (!result) return res.status(429).json({ error: "Please wait before sending another message." });
   (await broadcastStaffChat());
   return res.status(201).json({ id: Number(result.lastInsertRowid) });

@@ -167,51 +167,55 @@ export function rateLimitUserAction(action: string) {
     if (!req.userId) {
       return res.status(401).json({ error: "Authentication required." });
     }
-    const settings = (await db.prepare(`
-      SELECT automation_enabled, spam_threshold_per_minute
-      FROM security_settings WHERE id = 1
-    `).get()) as { automation_enabled: number; spam_threshold_per_minute: number } | undefined;
-    if (!settings?.automation_enabled) return next();
-    if (
-      (await db.prepare("SELECT 1 FROM security_exemptions WHERE user_id = ?").get(req.userId))
-    ) return next();
-
-    const now = new Date();
-    const windowStartedAt = new Date(now.getTime() - 60_000).toISOString();
-    (await db.prepare(`
-      INSERT INTO user_action_windows (user_id, action, action_count, window_started_at)
-      VALUES (?, ?, 1, ?)
-      ON CONFLICT(user_id, action) DO UPDATE SET
-        action_count = CASE
-          WHEN user_action_windows.window_started_at <= ? THEN 1
-          ELSE user_action_windows.action_count + 1
-        END,
-        window_started_at = CASE
-          WHEN user_action_windows.window_started_at <= ? THEN excluded.window_started_at
-          ELSE user_action_windows.window_started_at
-        END
-    `).run(req.userId, action, now.toISOString(), windowStartedAt, windowStartedAt));
-    const record = (await db.prepare(`
-      SELECT action_count FROM user_action_windows WHERE user_id = ? AND action = ?
-    `).get(req.userId, action)) as { action_count: number };
-    if (record.action_count > settings.spam_threshold_per_minute) {
-      if (record.action_count === settings.spam_threshold_per_minute + 1) {
-        const incident = (await db.prepare(`
-          INSERT INTO security_incidents
-            (incident_type, actor_user_id, evidence_ref, action_taken, created_at)
-          VALUES ('repeated_action', ?, ?, 'temporary_rate_limit', ?)
-        `).run(
-          req.userId,
-          `user-action:${action}:${req.userId}`,
-          now.toISOString()
-        ));
-        (await recordAudit("security.action_rate_limited", req.userId, req.userId, {
-          action,
-          incidentId: Number(incident.lastInsertRowid),
-        }));
+    const allowed=await db.transaction(async()=>{
+      const settings = (await db.prepare(`
+        SELECT automation_enabled, spam_threshold_per_minute
+        FROM security_settings WHERE id = 1
+      `).get()) as { automation_enabled: number; spam_threshold_per_minute: number } | undefined;
+      if (!settings?.automation_enabled) return true;
+      if (
+        (await db.prepare("SELECT 1 FROM security_exemptions WHERE user_id = ?").get(req.userId))
+      ) return true;
+  
+      const now = new Date();
+      const windowStartedAt = new Date(now.getTime() - 60_000).toISOString();
+      (await db.prepare(`
+        INSERT INTO user_action_windows (user_id, action, action_count, window_started_at)
+        VALUES (?, ?, 1, ?)
+        ON CONFLICT(user_id, action) DO UPDATE SET
+          action_count = CASE
+            WHEN user_action_windows.window_started_at <= ? THEN 1
+            ELSE user_action_windows.action_count + 1
+          END,
+          window_started_at = CASE
+            WHEN user_action_windows.window_started_at <= ? THEN excluded.window_started_at
+            ELSE user_action_windows.window_started_at
+          END
+      `).run(req.userId, action, now.toISOString(), windowStartedAt, windowStartedAt));
+      const record = (await db.prepare(`
+        SELECT action_count FROM user_action_windows WHERE user_id = ? AND action = ?
+      `).get(req.userId, action)) as { action_count: number };
+      if (record.action_count > settings.spam_threshold_per_minute) {
+        if (record.action_count === settings.spam_threshold_per_minute + 1) {
+          const incident = (await db.prepare(`
+            INSERT INTO security_incidents
+              (incident_type, actor_user_id, evidence_ref, action_taken, created_at)
+            VALUES ('repeated_action', ?, ?, 'temporary_rate_limit', ?)
+          `).run(
+            req.userId,
+            `user-action:${action}:${req.userId}`,
+            now.toISOString()
+          ));
+          (await recordAudit("security.action_rate_limited", req.userId, req.userId, {
+            action,
+            incidentId: Number(incident.lastInsertRowid),
+          }));
+        }
+        return false;
       }
-      return res.status(429).json({ error: "Too many requests. Please wait before trying again." });
-    }
+        return true;
+    }).immediate();
+    if(!allowed)return res.status(429).json({error:"Too many requests. Please wait before trying again."});
     return next();
   };
 }
