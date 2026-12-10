@@ -75,7 +75,7 @@ def copy_snapshot(source, schema, stream, native=False):
                 defs.append("PRIMARY KEY (" + ",".join(n for _,n in pk) + ")")
             if native:
                 expected = "ARRAY[" + ",".join(text_literal(c[1]) for c in sorted(columns,key=lambda c:c[1])) + "]"
-                stream.write("DO $ BEGIN IF (SELECT array_agg(column_name::text ORDER BY column_name) FROM information_schema.columns WHERE table_schema=" + text_literal(schema) + " AND table_name=" + text_literal(table) + ") IS DISTINCT FROM " + expected + " THEN RAISE EXCEPTION 'Column mismatch'; END IF; END $;\n")
+                stream.write("DO $check$ BEGIN IF (SELECT array_agg(column_name::text ORDER BY column_name::text COLLATE \"C\") FROM information_schema.columns WHERE table_schema=" + text_literal(schema) + " AND table_name=" + text_literal(table) + ") IS DISTINCT FROM " + expected + " THEN RAISE EXCEPTION 'Column mismatch'; END IF; END $check$;\n")
             else:
                 stream.write("CREATE TABLE " + target + " (" + ",".join(defs) + ");\n")
             rows = 0
