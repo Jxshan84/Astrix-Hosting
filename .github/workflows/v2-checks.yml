@@ -223,3 +223,13 @@ jobs:
           python3 backend/scripts/sqlite_to_postgres.py "$DATABASE_PATH" --schema astrix_full_fixture
           test "$(psql -X -At -c "SELECT count(*) FROM astrix_full_fixture._source_schema WHERE object_type = 'table'")" -ge 20
           echo "PASS: complete application schema staging import"
+
+      - name: Verify constrained native PostgreSQL schema
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGDATABASE: astrix_ci
+          PGUSER: astrix_ci
+          PGPASSWORD: fixture-only-password
+          PGSSLMODE: disable
+        run: python3 backend/scripts/test_native_postgres.py "${{ runner.temp }}/astrix-postgres-fixture.db"
