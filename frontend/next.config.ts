@@ -1,10 +1,17 @@
 import type { NextConfig } from "next";
 
-const backendUrl = process.env.BACKEND_URL?.replace(/\/+$/, "") ||
+// Preview deployments never inherit production API credentials or endpoints.
+const isPreview = process.env.VERCEL_ENV === "preview";
+// Only the disposable GitHub Actions runner may build against the exact loopback fixture.
+const ciLoopback = process.env.GITHUB_ACTIONS === "true" && process.env.CI === "true" && !process.env.VERCEL && !process.env.VERCEL_ENV && process.env.ASTRIX_CI_LOOPBACK === "1";
+const backendUrl = (isPreview ? process.env.PREVIEW_BACKEND_URL : process.env.BACKEND_URL)?.trim() ||
   (process.env.NODE_ENV === "production" ? "" : "http://127.0.0.1:4000");
-
-if (!backendUrl) {
-  throw new Error("BACKEND_URL must be configured for production builds.");
+const publicBackendUrl = (isPreview ? process.env.NEXT_PUBLIC_PREVIEW_BACKEND_URL : process.env.NEXT_PUBLIC_BACKEND_URL)?.trim();
+if (!isPreview && process.env.NODE_ENV === "production" && (!backendUrl || !publicBackendUrl)) {
+  throw new Error("BACKEND_URL and NEXT_PUBLIC_BACKEND_URL must be configured for production.");
+}
+if (isPreview && Boolean(backendUrl) !== Boolean(publicBackendUrl)) {
+  throw new Error("Configure both preview backend origins or neither.");
 }
 
 function validateBackendOrigin(value: string, label: string) {
@@ -21,25 +28,26 @@ function validateBackendOrigin(value: string, label: string) {
     url.pathname !== "/" ||
     url.search ||
     url.hash ||
-    (process.env.NODE_ENV === "production" && url.protocol !== "https:")
+    (process.env.NODE_ENV === "production" && url.protocol !== "https:" && !(ciLoopback && url.origin === "http://127.0.0.1:4000"))
   ) {
     throw new Error(`${label} must be an exact HTTPS origin in production.`);
   }
   return url.origin;
 }
 
-const validatedBackendUrl = validateBackendOrigin(backendUrl, "BACKEND_URL");
-const publicBackendUrl = process.env.NEXT_PUBLIC_BACKEND_URL;
-if (process.env.NODE_ENV === "production" && !publicBackendUrl) {
-  throw new Error("NEXT_PUBLIC_BACKEND_URL must be configured for the production server console.");
+const validatedBackendUrl = backendUrl ? validateBackendOrigin(backendUrl, "Backend URL") : "";
+const validatedPublicBackendUrl = publicBackendUrl ? validateBackendOrigin(publicBackendUrl, "Public backend URL") : "";
+if (process.env.NODE_ENV === "production" && validatedBackendUrl !== validatedPublicBackendUrl) {
+  throw new Error("API and WebSocket backend origins must match.");
 }
-if (publicBackendUrl) validateBackendOrigin(publicBackendUrl, "NEXT_PUBLIC_BACKEND_URL");
 
 const nextConfig: NextConfig = {
   turbopack: {
     root: process.cwd(),
   },
+  env: { NEXT_PUBLIC_BACKEND_URL: validatedPublicBackendUrl },
   async rewrites() {
+    if (!validatedBackendUrl) return [];
     return {
       beforeFiles: [
         {

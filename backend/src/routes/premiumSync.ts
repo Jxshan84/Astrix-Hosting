@@ -7,7 +7,7 @@ const router = Router();
 
 const allowedPlans = new Set(["free", "starter", "pro", "premium"]);
 
-router.post("/sync", (req, res) => {
+router.post("/sync",  async (req, res) => {
   const expectedKey = process.env.ASTRIX_BOT_SYNC_KEY;
 
   if (!expectedKey || expectedKey.length < 32) {
@@ -43,9 +43,9 @@ router.post("/sync", (req, res) => {
     });
   }
 
-  const user = db
+  const user = (await db
     .prepare("SELECT id, email, username, discord_id, plan FROM users WHERE discord_id = ?")
-    .get(discordId) as
+    .get(discordId)) as
     | {
         id: number;
         email: string;
@@ -63,15 +63,15 @@ router.post("/sync", (req, res) => {
 
   const now = new Date().toISOString();
 
-  db.prepare(`
+  (await db.prepare(`
     UPDATE users
     SET plan = ?, updated_at = ?
     WHERE discord_id = ?
-  `).run(plan, now, discordId);
-  recordAudit("premium.plan_synced", null, user.id, {
+  `).run(plan, now, discordId));
+  (await recordAudit("premium.plan_synced", null, user.id, {
     previousPlan: user.plan,
     plan,
-  });
+  }));
 
   return res.json({
     success: true,

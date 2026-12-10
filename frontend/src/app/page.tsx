@@ -1,6 +1,9 @@
+import LiveStatus from "./LiveStatus";
 import Link from "next/link";
 import Image from "next/image";
 import WelcomeRibbon from "./WelcomeRibbon";
+import SupportContacts from "./support/contacts";
+import ObsidianOrbit from "./ObsidianOrbit";
 
 export default function Home() {
   const features = [
@@ -8,8 +11,8 @@ export default function Home() {
     ["🖥️", "Live Console", "Monitor and control your running server in real time."],
     ["📁", "File Manager", "Manage, edit, upload and download your server files."],
     ["📊", "Live Monitoring", "View CPU, RAM, storage and server status."],
-    ["💾", "Backups", "Keep server data protected with backup support."],
-    ["🛡️", "Server Protection", "Isolated hosting with resource and abuse protection."],
+    ["💾", "Data controls", "Review server files and manage application data."],
+    ["🛡️", "Server Protection", "Resource limits and owner-managed security controls."],
     ["🔄", "Restart Controls", "Start, stop and restart your servers whenever needed."],
     ["🎮", "Multiple Runtimes", "Node.js, Python, Bun, Java, Lavalink and more."]
   ];
@@ -38,59 +41,52 @@ export default function Home() {
       name: "Starter",
       price: "₹49",
       description: "For small bots and projects.",
-      items: ["2 Servers", "1 GB RAM", "Better CPU", "Console + Files", "Backups"]
+      items: ["2 Servers", "1 GB RAM", "Better CPU", "Console + Files", "File manager"]
     },
     {
       name: "Pro",
       price: "₹149",
       description: "For serious projects and communities.",
-      items: ["5 Servers", "4 GB RAM", "Priority Resources", "Backups", "Priority Support"]
+      items: ["5 Servers", "4 GB RAM", "Priority Resources", "File manager", "Priority Support"]
     },
     {
       name: "Premium",
       price: "₹299",
       description: "Maximum hosting features.",
-      items: ["10 Servers", "8 GB RAM", "High Resources", "Advanced Features", "24/7 Priority Support"]
+      items: ["10 Servers", "8 GB RAM", "High Resources", "Advanced Features", "Priority support queue"]
     }
   ];
 
   return (
     <main className="home-page">
-      <div className="wildlife-scene" aria-hidden="true" />
+      <div className="obsidian-starfield" aria-hidden="true" />
 
       <nav className="home-nav">
-        <Link href="/" className="brand">🌿 ASTRIX HOSTING</Link>
+        <Link href="/" className="brand">✦ ASTRIX <span>OBSIDIAN</span></Link>
 
         <div className="nav-links">
           <a href="#status">Status</a>
           <a href="#features">Features</a>
           <a href="#servers">Servers</a>
           <a href="#plans">Plans</a>
-          <a href="#support">Support</a>
+          <a href="/support">Support</a>
+          <a href="https://discord.gg/tSmbepQSc3" target="_blank" rel="noopener noreferrer">Discord ↗</a>
           <a href="/login">Login</a>
         </div>
       </nav>
 
+      {process.env.VERCEL_ENV === "preview" && <p className="astrix-preview-note">Development preview — production services are not connected.</p>}
       <WelcomeRibbon />
 
-      <section className="hero-section">
-        <div className="hero-badge">✦ NEXT-GENERATION BOT HOSTING</div>
-
-        <h1>
-          Host beyond
-          <span> limits.</span>
-        </h1>
-
-        <p>
-          Fast, reliable and powerful hosting for your Discord bots,
-          applications and servers. Deploy your server and let Astrix
-          handle the rest.
-        </p>
-
-        <div className="hero-actions">
-          <a href="/login" className="primary-button">Start Hosting →</a>
-          <a href="#plans" className="secondary-button">View Plans</a>
+      <section className="hero-section obsidian-hero">
+        <div className="obsidian-hero-copy">
+          <div className="hero-badge">✦ ASTRIX OBSIDIAN / BOT HOSTING</div>
+          <h1>Where Your Bots <span>Come Alive.</span></h1>
+          <p>Build, manage and monitor your applications from one developer workspace. Explore server controls, resource visibility and support built for your community.</p>
+          <div className="hero-actions"><Link href="/login" className="primary-button">Start hosting →</Link><a href="#plans" className="secondary-button">Explore plans</a></div>
+          <div className="obsidian-hero-tags"><span>Server management</span><span>Developer workspace</span><span>Private support</span></div>
         </div>
+        <ObsidianOrbit/>
       </section>
 
 
@@ -137,30 +133,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="status" className="site-section">
-        <div className="section-heading">
-          <span>ASTRIX STATUS</span>
-          <h2>Everything looks healthy.</h2>
-          <p>Current Astrix Hosting service status.</p>
-        </div>
-
-        <div className="status-grid">
-          {[
-            ["Website", "Operational"],
-            ["Hosting API", "Operational"],
-            ["Server Management", "Operational"],
-            ["Online Support", "Available"]
-          ].map(([name, status]) => (
-            <div className="status-card" key={name}>
-              <div>
-                <strong>{name}</strong>
-                <small>{status}</small>
-              </div>
-              <span className="status-dot" />
-            </div>
-          ))}
-        </div>
-      </section>
+      <LiveStatus />
 
       <section id="features" className="site-section">
         <div className="section-heading">
@@ -311,52 +284,13 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="support-actions">
-            <a
-              href="https://discord.gg/3B5PF9SC8j"
-              target="_blank"
-              rel="noreferrer"
-              className="primary-button"
-            >
-              Support Discord
-            </a>
-
-            <a href="mailto:sasukeuchicha46535@gmail.com" className="secondary-button">
-              Contact Support
-            </a>
-          </div>
+          <SupportContacts/>
         </div>
 
         <div className="support-grid">
-          <a
-            href="https://discord.gg/3B5PF9SC8j"
-            target="_blank"
-            rel="noreferrer"
-            className="support-mini-card"
-          >
-            <strong>💬 Support Tickets</strong>
-            <span>Open a support request through Discord.</span>
-          </a>
-
-          <a
-            href="https://discord.gg/3B5PF9SC8j"
-            target="_blank"
-            rel="noreferrer"
-            className="support-mini-card"
-          >
-            <strong>🐛 Bug Reports</strong>
-            <span>Report bugs and technical problems.</span>
-          </a>
-
-          <a
-            href="https://discord.gg/3B5PF9SC8j"
-            target="_blank"
-            rel="noreferrer"
-            className="support-mini-card"
-          >
-            <strong>⭐ Premium Support</strong>
-            <span>Priority assistance for premium users.</span>
-          </a>
+          <Link href="/support" className="support-mini-card"><strong>Support Tickets</strong><span>Create and track an internal website ticket.</span></Link>
+          <Link href="/support/bugs" className="support-mini-card"><strong>Bug Reports</strong><span>Submit screenshots and follow investigation updates.</span></Link>
+          <Link href="/support/premium" className="support-mini-card"><strong>Premium Support</strong><span>Verified Premium members enter the dedicated priority queue.</span></Link>
         </div>
       </section>
 
@@ -372,11 +306,11 @@ export default function Home() {
           <strong>ASTRIX HOSTING</strong>
           <p>Owner: Jashan Deep Singh</p>
           <p>Discord: jxshan84</p>
-          <p>Email: sasukeuchicha46535@gmail.com</p>
+          <p><a href="mailto:sasukeuchicha46535@gmail.com">sasukeuchicha46535@gmail.com</a></p>
         </div>
 
         <div className="footer-links">
-          <a href="https://discord.gg/3B5PF9SC8j" target="_blank" rel="noreferrer">
+          <a href="https://discord.gg/tSmbepQSc3" target="_blank" rel="noreferrer">
             Support Discord
           </a>
           <a href="/privacy">Privacy Policy</a>
@@ -403,13 +337,13 @@ export default function Home() {
           align-items: center;
           gap: 20px;
           padding: 20px 6%;
-          border-bottom: 1px solid rgba(155,255,200,.10);
-          background: rgba(2,8,5,.38);
+          border-bottom: 1px solid rgba(194, 134, 255, .10);
+          background: rgba(4, 5, 15, .38);
           backdrop-filter: blur(12px);
         }
 
         .brand {
-          color: #dfffe8;
+          color: #d9e6f9;
           text-decoration: none;
           font-weight: 800;
           letter-spacing: .05em;
@@ -423,13 +357,13 @@ export default function Home() {
         }
 
         .nav-links a {
-          color: #a4b5aa;
+          color: #9aa3b1;
           text-decoration: none;
           font-size: 13px;
         }
 
         .nav-links a:hover {
-          color: #c9ffda;
+          color: #d9e6f9;
         }
 
         .hero-section {
@@ -443,7 +377,7 @@ export default function Home() {
         .section-heading > span,
         .support-card > div > span,
         .final-cta > span {
-          color: #9be7ad;
+          color: #C084FC;
           font-size: 12px;
           font-weight: 800;
           letter-spacing: .12em;
@@ -457,12 +391,12 @@ export default function Home() {
         }
 
         .hero-section h1 span {
-          color: #9be7ad;
+          color: #C084FC;
         }
 
         .hero-section > p {
           max-width: 620px;
-          color: #b3c2b8;
+          color: #a5afbe;
           line-height: 1.7;
           font-size: 16px;
         }
@@ -491,28 +425,28 @@ export default function Home() {
         }
 
         .primary-button {
-          color: #061009;
-          background: #9be7ad;
+          color: #080A12;
+          background: #C084FC;
         }
 
         .primary-button:hover {
           transform: translateY(-2px);
-          background: #b5f7c4;
+          background: #d2def2;
           box-shadow: 0 12px 30px rgba(0,0,0,.35);
         }
 
         .secondary-button,
         .plan-button {
-          color: #e9fff0;
-          background: rgba(8,20,13,.90);
-          border: 1px solid rgba(155,255,200,.17);
+          color: #d9e6f9;
+          background: rgba(11, 13, 28, .90);
+          border: 1px solid rgba(194, 134, 255, .17);
         }
 
         .secondary-button:hover,
         .plan-button:hover {
           transform: translateY(-2px);
-          background: rgba(24,54,37,.96);
-          border-color: rgba(155,255,200,.30);
+          background: rgba(39, 30, 76, .96);
+          border-color: rgba(194, 134, 255, .30);
         }
 
         .site-section {
@@ -536,7 +470,7 @@ export default function Home() {
         .section-heading p,
         .support-card p,
         .final-cta p {
-          color: #9cad9f;
+          color: #939caa;
           line-height: 1.6;
         }
 
@@ -559,8 +493,8 @@ export default function Home() {
         .plan-card,
         .support-mini-card,
         .support-card {
-          border: 1px solid rgba(155,255,200,.12);
-          background: rgba(5,14,9,.82);
+          border: 1px solid rgba(194, 134, 255, .12);
+          background: rgba(8, 9, 22, .82);
           box-shadow: 0 16px 45px rgba(0,0,0,.25);
           backdrop-filter: blur(16px);
         }
@@ -580,7 +514,7 @@ export default function Home() {
 
         .status-card small {
           margin-top: 6px;
-          color: #9be7ad;
+          color: #C084FC;
           font-size: 12px;
         }
 
@@ -616,7 +550,7 @@ export default function Home() {
         .server-type-card p,
         .plan-card p,
         .support-mini-card span {
-          color: #91a49a;
+          color: #8b94a1;
           font-size: 13px;
           line-height: 1.6;
         }
@@ -661,7 +595,7 @@ export default function Home() {
         }
 
         .plan-featured {
-          border-color: rgba(155,255,200,.32);
+          border-color: rgba(194, 134, 255, .32);
           box-shadow: 0 20px 55px rgba(0,0,0,.35);
         }
 
@@ -671,8 +605,8 @@ export default function Home() {
           right: 15px;
           padding: 5px 8px;
           border-radius: 999px;
-          background: #193f2d;
-          color: #9be7ad;
+          background: #30224C;
+          color: #C084FC;
           font-size: 9px;
           font-weight: 900;
         }
@@ -684,7 +618,7 @@ export default function Home() {
         }
 
         .plan-price small {
-          color: #74867b;
+          color: #727983;
           font-size: 11px;
           font-weight: 500;
         }
@@ -697,7 +631,7 @@ export default function Home() {
 
         .plan-card li {
           padding: 7px 0;
-          color: #b6c8bb;
+          color: #aab4c4;
           font-size: 12px;
         }
 
@@ -717,12 +651,12 @@ export default function Home() {
           display: flex;
           gap: 10px;
           margin-top: 20px;
-          color: #aabcb0;
+          color: #a0a9b8;
           font-size: 13px;
         }
 
         .support-hours strong {
-          color: #e8fff0;
+          color: #d9e6f9;
         }
 
         .support-grid {
@@ -762,7 +696,7 @@ export default function Home() {
           gap: 30px;
           padding: 40px 6%;
           border-top: 1px solid rgba(255,255,255,.10);
-          background: rgba(2,7,4,.78);
+          background: rgba(4, 5, 14, .78);
         }
 
         .home-footer strong {
@@ -771,7 +705,7 @@ export default function Home() {
 
         .home-footer p {
           margin: 7px 0;
-          color: #84968b;
+          color: #808793;
           font-size: 12px;
         }
 
@@ -781,12 +715,12 @@ export default function Home() {
           justify-content: flex-end;
           gap: 18px;
           flex-wrap: wrap;
-          color: #82958a;
+          color: #7f8692;
           font-size: 12px;
         }
 
         .footer-links a {
-          color: #9be7ad;
+          color: #C084FC;
           text-decoration: none;
         }
 

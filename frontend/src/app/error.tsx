@@ -1,0 +1,2 @@
+"use client";
+export default function ErrorPage({reset}:{error:Error;reset:()=>void}){return <main className="obsidian-shell"><section className="obsidian-panel"><span className="obsidian-kicker">ASTRIX OBSIDIAN / ERROR</span><h1>Something went wrong</h1><p>Try again. If the problem persists, open a support request.</p><button onClick={reset}>Retry</button> <a href="/support">Support center</a></section></main>;}

@@ -19,9 +19,14 @@ import appealsRouter from "./routes/appeals.js";
 import announcementsRouter from "./routes/announcements.js";
 import botRouter from "./routes/bot.js";
 import welcomeRouter from "./routes/welcome.js";
+import workspaceRouter from "./routes/workspace.js";
+import workloadsRouter from "./routes/workloads.js";
+import billingRouter, { stripeWebhook } from "./routes/billing.js";
+import { startWorkloadMonitor } from "./services/workload.js";
 import { attachConsole } from "./services/consoleService.js";
+import { attachStaffChat, canUseStaffChat } from "./services/staffChat.js";
 import { startOverloadMonitor } from "./services/overloadService.js";
-import { db } from "./db/database.js";
+import { db, databaseEngine } from "./db/database.js";
 import { checkDockerConnection } from "./services/dockerService.js";
 
 const app = express();
@@ -71,6 +76,7 @@ app.use(
     },
   })
 );
+app.post("/api/billing/stripe/webhook", express.raw({ type: "application/json", limit: "256kb" }), stripeWebhook);
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 
@@ -82,9 +88,37 @@ app.get("/health", (_req, res) => {
   });
 });
 
+let providerProbe: Promise<string> | undefined;
+let providerProbeUntil = 0;
+function cachedProviderStatus() {
+  if (process.env.ASTRIX_HOSTING_DISABLED === "1") return Promise.resolve("unavailable");
+  if (!providerProbe || Date.now() >= providerProbeUntil) {
+    providerProbeUntil = Date.now() + 15000;
+    providerProbe = checkDockerConnection().then(() => "connected", () => "unavailable");
+  }
+  return providerProbe;
+}
+app.get("/api/status", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    (await db.prepare("SELECT 1").get());
+    const hosting = await cachedProviderStatus();
+    return res.json({ api: "operational", database: "reachable", hosting });
+  } catch {
+    return res.status(503).json({ api: "degraded", database: "unavailable", hosting: "unknown" });
+  }
+});
+
+app.get("/health/api",  async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  try { (await db.prepare("SELECT 1").get()); return res.json({ok:true, status:"ready", databaseEngine}); }
+  catch { return res.status(503).json({ok:false, status:"not_ready"}); }
+});
+
 app.get("/health/ready", async (_req, res) => {
   try {
-    db.prepare("SELECT 1").get();
+    (await db.prepare("SELECT 1").get());
+    if (process.env.ASTRIX_HOSTING_DISABLED === "1") return res.json({ok:true,status:"ready",service:"Astrix Hosting API",provider:{id:"docker",connected:false,disabled:true}});
     const provider = await checkDockerConnection();
     return res.json({
       ok: true,
@@ -107,14 +141,14 @@ app.get("/api/support/info", (_req, res) => {
     owner: {
       name: process.env.OWNER_NAME,
       discord: process.env.OWNER_DISCORD,
-      email: process.env.OWNER_EMAIL,
-      supportDiscord: process.env.SUPPORT_DISCORD,
+      email: "sasukeuchicha46535@gmail.com",
+      supportDiscord: "https://discord.gg/tSmbepQSc3",
     },
     support: {
       workStart: process.env.SUPPORT_WORK_START,
       workEnd: process.env.SUPPORT_WORK_END,
       timezone: process.env.SUPPORT_TIMEZONE,
-      premium24x7: true,
+      premium24x7: false,
       prioritySupport: true,
     },
   });
@@ -124,13 +158,20 @@ app.use("/api/tickets", ticketsRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/auth", discordRouter);
-app.use("/api/servers", serversRouter);
-app.use("/api/console", consoleRouter);
+const hostingDisabled = process.env.ASTRIX_HOSTING_DISABLED === "1";
+app.use("/api/servers", (req, res, next) => {
+  if (hostingDisabled && !(req.method === "GET" && ["/", "/catalog"].includes(req.path))) return res.status(503).json({error:"Bot hosting infrastructure is not enabled."});
+  next();
+}, serversRouter);
+app.use("/api/console", (_req, res, next) => { if (hostingDisabled) return res.status(503).json({error:"Bot hosting infrastructure is not enabled."}); next(); }, consoleRouter);
 app.use("/api/premium", premiumSyncRouter);
 app.use("/api/appeals", appealsRouter);
 app.use("/api/announcements", announcementsRouter);
 app.use("/api/bot", botRouter);
 app.use("/api/welcome", welcomeRouter);
+app.use("/api/workspace", workspaceRouter);
+app.use("/api/workloads", (_req, res, next) => { if (hostingDisabled) return res.status(503).json({error:"Bot hosting infrastructure is not enabled."}); next(); }, workloadsRouter);
+app.use("/api/billing", billingRouter);
 
 app.use("/api", (_req, res) => {
   return res.status(404).json({ error: "API endpoint not found." });
@@ -155,20 +196,20 @@ const server = createServer(app);
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
 
-server.on("upgrade", (request, socket, head) => {
-  const url = new URL(
-    request.url || "/",
-    `http://${request.headers.host || "localhost"}`
-  );
+server.on("upgrade",  async (request, socket, head) => {
+  let url: URL;
+  try { url = new URL(request.url || "/", "http://localhost"); }
+  catch { socket.destroy(); return; }
 
   const match = url.pathname.match(/^\/ws\/console\/([^/]+)$/);
 
-  if (!match) {
+  const staffChat = url.pathname === "/ws/staff-chat";
+  if ((!match && !staffChat) || (hostingDisabled && !staffChat)) {
     socket.destroy();
     return;
   }
 
-  const serverId = match[1];
+  const serverId = match?.[1];
   const token = url.searchParams.get("token");
   const origin = request.headers.origin;
 
@@ -178,11 +219,20 @@ server.on("upgrade", (request, socket, head) => {
   }
 
   try {
-    const payload = jwt.verify(token, jwtSecret) as {
+    const payload = jwt.verify(token, jwtSecret, { algorithms: ["HS256"] }) as {
       type?: string;
       userId?: number;
       serverId?: string;
     };
+
+    if (staffChat) {
+      if (payload.type !== "staff-chat" || !Number.isSafeInteger(payload.userId) || !payload.userId || !(await canUseStaffChat(payload.userId))) {
+        socket.destroy(); return;
+      }
+      const userId = payload.userId;
+      wss.handleUpgrade(request, socket, head, ws => { void attachStaffChat(ws,userId).catch(()=>ws.close(1011,"Chat unavailable")); });
+      return;
+    }
 
     if (
       payload.type !== "console" ||
@@ -193,36 +243,41 @@ server.on("upgrade", (request, socket, head) => {
       return;
     }
 
-    const ownedServer = db
+    const ownedServer = (await db
       .prepare("SELECT id FROM servers WHERE id = ? AND owner_user_id = ?")
-      .get(serverId, payload.userId);
+      .get(serverId, payload.userId));
 
-    const activeRestriction = db.prepare(`
+    const activeRestriction = (await db.prepare(`
       SELECT 1 FROM account_restrictions
       WHERE user_id = ? AND revoked_at IS NULL
         AND (restriction_type = 'permanent' OR expires_at > ?)
       LIMIT 1
-    `).get(payload.userId, new Date().toISOString());
+    `).get(payload.userId, new Date().toISOString()));
 
-    if (!ownedServer || activeRestriction) {
+    if (!ownedServer || activeRestriction || !serverId) {
       socket.destroy();
       return;
     }
 
     wss.handleUpgrade(request, socket, head, (ws) => {
-      attachConsole(ws, `astrix-${serverId}`);
+      attachConsole(ws, `astrix-${serverId}`,  async () => Boolean(
+        (await db.prepare("SELECT 1 FROM servers WHERE id = ? AND owner_user_id = ?").get(serverId, payload.userId))
+        && !(await db.prepare(`SELECT 1 FROM account_restrictions WHERE user_id = ? AND revoked_at IS NULL
+          AND (restriction_type = 'permanent' OR expires_at > ?) LIMIT 1`).get(payload.userId, new Date().toISOString()))
+      ));
     });
   } catch {
     socket.destroy();
   }
 });
 
-const stopOverloadMonitor = startOverloadMonitor();
-
-server.listen(port, host, () => {
-  console.log(`Astrix Hosting Support API running on ${host}:${port}`);
-  console.log(`Astrix live console WebSocket ready on /ws/console/:serverId`);
-});
+let stopOverloadMonitor=()=>{};
+let stopWorkloadMonitor=()=>{};
+void db.initialize().then(()=>{
+  stopOverloadMonitor=hostingDisabled?()=>{}:startOverloadMonitor();
+  stopWorkloadMonitor=hostingDisabled?()=>{}:startWorkloadMonitor();
+  server.listen(port,host,()=>console.log("Astrix API ready on port "+port));
+}).catch(async()=>{console.error("Database initialization failed; refusing to start.");process.exitCode=1;await db.close();});
 
 let shuttingDown = false;
 function shutdown(signal: string) {
@@ -230,16 +285,17 @@ function shutdown(signal: string) {
   shuttingDown = true;
   console.info(`Received ${signal}; draining API and console connections.`);
   stopOverloadMonitor();
+  stopWorkloadMonitor();
   for (const client of wss.clients) client.close(1001, "Server shutting down");
   const forceClose = setTimeout(() => {
     for (const client of wss.clients) client.terminate();
     server.closeAllConnections();
   }, 8_000);
   forceClose.unref();
-  server.close((error) => {
+  server.close( async (error) => {
     clearTimeout(forceClose);
     if (error) console.error("HTTP server shutdown failed.", error);
-    db.close();
+    (await db.close());
   });
 }
 

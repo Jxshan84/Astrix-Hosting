@@ -804,6 +804,7 @@ export default function OwnerDashboard() {
             <span className="support-badge">APPEALS</span>
             <h2>Appeal review</h2>
             <p>{appeals.filter((appeal) => appeal.status === "pending").length} appeal(s) awaiting review.</p>
+            <Link className="owner-link-button" href="/support/dashboard">Support operations</Link>
             <Link className="owner-link-button" href="/support/appeals">Open appeal review panel</Link>
           </section>
         </>

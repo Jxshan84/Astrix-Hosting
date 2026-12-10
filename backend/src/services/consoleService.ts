@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { WebSocket } from "ws";
 
-export function attachConsole(ws: WebSocket, container: string) {
+export function attachConsole(ws: WebSocket, container: string, authorize: () => boolean | Promise<boolean> = () => false) {
   const process: ChildProcessWithoutNullStreams = spawn(
     "docker",
     ["exec", "-i", container, "sh"],
@@ -22,7 +22,17 @@ export function attachConsole(ws: WebSocket, container: string) {
     }
   });
 
-  ws.on("message", (message) => {
+  async function checkAccess() {
+    try { if (await authorize()) return true; } catch { /* fail closed */ }
+    ws.close(1008, "Console access revoked");
+    if (!process.killed) process.kill();
+    return false;
+  }
+  const timer = setInterval(checkAccess, 15000);
+  ws.on("close", () => clearInterval(timer));
+  ws.on("error", () => clearInterval(timer));
+  ws.on("message", async (message) => {
+    if (!await checkAccess()) return;
     if (!process.stdin.destroyed && process.stdin.writable) {
       process.stdin.write(message.toString());
     }

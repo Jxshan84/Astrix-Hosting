@@ -14,15 +14,15 @@ const router = Router();
 const maxAttachmentBytes = 2 * 1024 * 1024;
 const allowedTypes = new Set(["image/png", "image/jpeg", "application/pdf"]);
 
-function activeRestriction(userId: number) {
-  return db.prepare(`
+ async function activeRestriction(userId: number) {
+  return (await db.prepare(`
     SELECT id, restriction_type, reason, evidence_refs_json, appeal_eligible,
            created_by, created_at, expires_at
     FROM account_restrictions
     WHERE user_id = ? AND revoked_at IS NULL
       AND (restriction_type = 'permanent' OR expires_at > ?)
     ORDER BY created_at DESC LIMIT 1
-  `).get(userId, new Date().toISOString()) as {
+  `).get(userId, new Date().toISOString())) as {
     id: number;
     restriction_type: string;
     reason: string;
@@ -34,16 +34,16 @@ function activeRestriction(userId: number) {
   } | undefined;
 }
 
-function canReview(userId: number) {
+ async function canReview(userId: number) {
   return isOwner(userId) || Boolean(
-    db.prepare(`
+    (await db.prepare(`
       SELECT 1 FROM staff_permissions WHERE user_id = ? AND permission = 'appeal_review'
-    `).get(userId)
+    `).get(userId))
   );
 }
 
-function sendAppeal(appealId: string, userId: number) {
-  const appeal = db.prepare(`
+ async function sendAppeal(appealId: string, userId: number) {
+  const appeal = (await db.prepare(`
     SELECT a.id, a.restriction_id, a.user_id, a.explanation, a.status,
            a.decision_notes, a.reviewer_user_id, a.submitted_at, a.reviewed_at,
            r.restriction_type, r.reason, r.appeal_eligible, r.evidence_refs_json,
@@ -52,7 +52,7 @@ function sendAppeal(appealId: string, userId: number) {
     JOIN account_restrictions r ON r.id = a.restriction_id
     JOIN users u ON u.id = a.user_id
     WHERE a.id = ?
-  `).get(appealId) as {
+  `).get(appealId)) as {
     id: string;
     restriction_id: number;
     user_id: number;
@@ -69,11 +69,11 @@ function sendAppeal(appealId: string, userId: number) {
     expires_at: string | null;
     username: string;
   } | undefined;
-  if (!appeal || (appeal.user_id !== userId && !canReview(userId))) return null;
-  const attachments = db.prepare(`
+  if (!appeal || (appeal.user_id !== userId && !(await canReview(userId)))) return null;
+  const attachments = (await db.prepare(`
     SELECT id, file_name, media_type, length(content) AS size, created_at
     FROM appeal_attachments WHERE appeal_id = ? ORDER BY id
-  `).all(appealId);
+  `).all(appealId));
   return {
     ...appeal,
     evidenceRefs: JSON.parse(appeal.evidence_refs_json) as string[],
@@ -81,13 +81,13 @@ function sendAppeal(appealId: string, userId: number) {
   };
 }
 
-router.post("/", requireAuth, rateLimitUserAction("appeal_create"), (req: AuthRequest, res) => {
+router.post("/", requireAuth, rateLimitUserAction("appeal_create"),  async (req: AuthRequest, res) => {
   if (!req.userId) return res.status(401).json({ error: "Authentication required." });
   const explanation = req.body?.explanation;
   if (typeof explanation !== "string" || explanation.trim().length < 20 || explanation.length > 10_000) {
     return res.status(400).json({ error: "Explain why the restriction should be reviewed (20–10,000 characters)." });
   }
-  const restriction = activeRestriction(req.userId);
+  const restriction = (await activeRestriction(req.userId));
   if (!restriction) return res.status(404).json({ error: "No active account restriction is available to appeal." });
   if (!restriction.appeal_eligible) {
     return res.status(403).json({ error: "This restriction is not eligible for appeal." });
@@ -95,42 +95,42 @@ router.post("/", requireAuth, rateLimitUserAction("appeal_create"), (req: AuthRe
   const appealId = `APL-${randomUUID().slice(0, 12).toUpperCase()}`;
   const now = new Date().toISOString();
   try {
-    db.prepare(`
+    (await db.prepare(`
       INSERT INTO appeals (id, restriction_id, user_id, explanation, submitted_at)
       VALUES (?, ?, ?, ?, ?)
-    `).run(appealId, restriction.id, req.userId, explanation.trim(), now);
+    `).run(appealId, restriction.id, req.userId, explanation.trim(), now));
   } catch (error) {
-    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) {
+    if (error instanceof Error && (error.message.includes("UNIQUE constraint failed") || ("code" in error && error.code === "23505"))) {
       return res.status(409).json({ error: "An appeal for this restriction is already awaiting review." });
     }
     throw error;
   }
-  recordAudit("appeal.submitted", req.userId, null, {
+  (await recordAudit("appeal.submitted", req.userId, null, {
     appealId,
     restrictionId: restriction.id,
-  });
-  const linkedAccount = db.prepare("SELECT discord_id FROM users WHERE id = ?").get(req.userId) as
+  }));
+  const linkedAccount = (await db.prepare("SELECT discord_id FROM users WHERE id = ?").get(req.userId)) as
     | { discord_id: string | null }
     | undefined;
   if (linkedAccount?.discord_id) {
-    enqueueBotEvent("appeal_submitted", { discordId: linkedAccount.discord_id, appealId });
+    (await enqueueBotEvent("appeal_submitted", { discordId: linkedAccount.discord_id, appealId }));
   }
   return res.status(201).json({ success: true, appealId, status: "pending" });
 });
 
-router.get("/mine", requireAuth, (req: AuthRequest, res) => {
-  const appeals = db.prepare(`
+router.get("/mine", requireAuth,  async (req: AuthRequest, res) => {
+  const appeals = (await db.prepare(`
     SELECT a.id, a.restriction_id, a.explanation, a.status, a.decision_notes,
            a.submitted_at, a.reviewed_at, r.reason, r.expires_at
     FROM appeals a JOIN account_restrictions r ON r.id = a.restriction_id
     WHERE a.user_id = ? ORDER BY a.submitted_at DESC
-  `).all(req.userId);
+  `).all(req.userId));
   return res.json({ appeals });
 });
 
-router.get("/eligibility", requireAuth, (req: AuthRequest, res) => {
+router.get("/eligibility", requireAuth,  async (req: AuthRequest, res) => {
   if (!req.userId) return res.status(401).json({ error: "Authentication required." });
-  const restriction = activeRestriction(req.userId);
+  const restriction = (await activeRestriction(req.userId));
   if (!restriction) return res.json({ eligible: false, restriction: null });
   return res.json({
     eligible: Boolean(restriction.appeal_eligible),
@@ -144,8 +144,8 @@ router.get("/eligibility", requireAuth, (req: AuthRequest, res) => {
   });
 });
 
-router.get("/", requireAuth, requirePermission("appeal_review"), (_req, res) => {
-  const appeals = db.prepare(`
+router.get("/", requireAuth, requirePermission("appeal_review"),  async (_req, res) => {
+  const appeals = (await db.prepare(`
     SELECT a.id, a.user_id, u.username, a.restriction_id, a.explanation,
            a.status, a.decision_notes, a.reviewer_user_id, a.submitted_at,
            a.reviewed_at, r.reason, r.restriction_type, r.expires_at,
@@ -155,7 +155,7 @@ router.get("/", requireAuth, requirePermission("appeal_review"), (_req, res) => 
     JOIN users u ON u.id = a.user_id
     ORDER BY CASE WHEN a.status = 'pending' THEN 0 ELSE 1 END, a.submitted_at DESC
     LIMIT 500
-  `).all() as Array<Record<string, unknown> & { evidence_refs_json: string }>;
+  `).all()) as Array<Record<string, unknown> & { evidence_refs_json: string }>;
   return res.json({
     appeals: appeals.map(({ evidence_refs_json, ...appeal }) => ({
       ...appeal,
@@ -164,10 +164,10 @@ router.get("/", requireAuth, requirePermission("appeal_review"), (_req, res) => 
   });
 });
 
-router.get("/:id", requireAuth, (req: AuthRequest, res) => {
+router.get("/:id", requireAuth,  async (req: AuthRequest, res) => {
   if (!req.userId) return res.status(401).json({ error: "Authentication required." });
   if (typeof req.params.id !== "string") return res.status(400).json({ error: "Invalid appeal ID." });
-  const appeal = sendAppeal(req.params.id, req.userId);
+  const appeal = (await sendAppeal(req.params.id, req.userId));
   if (!appeal) return res.status(404).json({ error: "Appeal not found." });
   return res.json({ appeal });
 });
@@ -179,13 +179,13 @@ router.post(
     type: ["image/png", "image/jpeg", "application/pdf"],
     limit: maxAttachmentBytes,
   }),
-  (req: AuthRequest, res) => {
+   async (req: AuthRequest, res) => {
     if (!req.userId || !Buffer.isBuffer(req.body)) {
       return res.status(400).json({ error: "Upload an attachment as binary data." });
     }
-    const appeal = db.prepare(`
+    const appeal = (await db.prepare(`
       SELECT user_id, status FROM appeals WHERE id = ?
-    `).get(req.params.id) as { user_id: number; status: string } | undefined;
+    `).get(req.params.id)) as { user_id: number; status: string } | undefined;
     if (!appeal || appeal.user_id !== req.userId) {
       return res.status(404).json({ error: "Appeal not found." });
     }
@@ -207,25 +207,25 @@ router.post(
     if (!allowedTypes.has(type) || !signatureMatches || !data.length || data.length > maxAttachmentBytes) {
       return res.status(400).json({ error: "Only valid PNG, JPEG, or PDF files up to 2 MB are accepted." });
     }
-    const count = db.prepare(`
+    const count = (await db.prepare(`
       SELECT COUNT(*) AS count FROM appeal_attachments WHERE appeal_id = ?
-    `).get(req.params.id) as { count: number };
+    `).get(req.params.id)) as { count: number };
     if (count.count >= 3) return res.status(400).json({ error: "An appeal can include at most three attachments." });
     const requestedName = req.get("x-file-name") || "evidence";
     const fileName = requestedName
       .replace(/[/\\]/g, "_")
       .replace(/[^\w.\- ()]/g, "_")
       .slice(0, 120) || "evidence";
-    const result = db.prepare(`
+    const result = (await db.prepare(`
       INSERT INTO appeal_attachments (appeal_id, file_name, media_type, content, created_at)
       VALUES (?, ?, ?, ?, ?)
-    `).run(req.params.id, fileName, type, data, new Date().toISOString());
-    recordAudit("appeal.evidence_added", req.userId, null, {
+    `).run(req.params.id, fileName, type, data, new Date().toISOString()));
+    (await recordAudit("appeal.evidence_added", req.userId, null, {
       appealId: req.params.id,
       attachmentId: Number(result.lastInsertRowid),
       byteLength: data.length,
       mediaType: type,
-    });
+    }));
     return res.status(201).json({ success: true, attachmentId: Number(result.lastInsertRowid) });
   }
 );
@@ -233,23 +233,23 @@ router.post(
 router.get(
   "/:id/attachments/:attachmentId",
   requireAuth,
-  (req: AuthRequest, res) => {
+   async (req: AuthRequest, res) => {
     if (!req.userId) return res.status(401).json({ error: "Authentication required." });
     const attachmentId = Number(req.params.attachmentId);
     if (!Number.isSafeInteger(attachmentId) || attachmentId < 1) {
       return res.status(400).json({ error: "Invalid attachment ID." });
     }
-    const file = db.prepare(`
+    const file = (await db.prepare(`
       SELECT x.file_name, x.media_type, x.content, a.user_id
       FROM appeal_attachments x JOIN appeals a ON a.id = x.appeal_id
       WHERE x.id = ? AND a.id = ?
-    `).get(attachmentId, req.params.id) as {
+    `).get(attachmentId, req.params.id)) as {
       file_name: string;
       media_type: string;
       content: Buffer;
       user_id: number;
     } | undefined;
-    if (!file || (file.user_id !== req.userId && !canReview(req.userId))) {
+    if (!file || (file.user_id !== req.userId && !(await canReview(req.userId)))) {
       return res.status(404).json({ error: "Attachment not found." });
     }
     res.setHeader("Content-Type", file.media_type);
@@ -264,7 +264,7 @@ router.patch(
   "/:id/decision",
   requireAuth,
   requirePermission("appeal_review"),
-  (req: AuthRequest, res) => {
+   async (req: AuthRequest, res) => {
     const { decision, notes } = req.body || {};
     if (
       !req.userId ||
@@ -276,11 +276,11 @@ router.patch(
       return res.status(400).json({ error: "A valid decision and review note are required." });
     }
     const reviewerUserId = req.userId;
-    const appeal = db.prepare(`
+    const appeal = (await db.prepare(`
       SELECT a.id, a.user_id, a.restriction_id, a.status, r.created_by
       FROM appeals a JOIN account_restrictions r ON r.id = a.restriction_id
       WHERE a.id = ?
-    `).get(req.params.id) as {
+    `).get(req.params.id)) as {
       id: string;
       user_id: number;
       restriction_id: number;
@@ -294,21 +294,21 @@ router.patch(
       return res.status(403).json({ error: "You cannot review an appeal concerning your own action or account." });
     }
     const now = new Date().toISOString();
-    const review = db.transaction(() => {
-      const updated = db.prepare(`
+    const review = db.transaction( async () => {
+      const updated = (await db.prepare(`
         UPDATE appeals
         SET status = ?, decision_notes = ?, reviewer_user_id = ?, reviewed_at = ?
         WHERE id = ? AND status = 'pending'
-      `).run(decision, notes.trim(), reviewerUserId, now, req.params.id);
+      `).run(decision, notes.trim(), reviewerUserId, now, req.params.id));
       if (!updated.changes) throw new Error("Appeal has already been reviewed.");
       if (decision === "approved") {
-        db.prepare(`
+        (await db.prepare(`
           UPDATE account_restrictions
           SET revoked_by = ?, revoked_at = ?, revocation_reason = ?
           WHERE id = ? AND revoked_at IS NULL
-        `).run(reviewerUserId, now, `Appeal ${req.params.id} approved`, appeal.restriction_id);
+        `).run(reviewerUserId, now, `Appeal ${req.params.id} approved`, appeal.restriction_id));
       }
-      db.prepare(`
+      (await db.prepare(`
         INSERT INTO notifications (user_id, appeal_id, title, message, created_at)
         VALUES (?, ?, ?, ?, ?)
       `).run(
@@ -317,25 +317,25 @@ router.patch(
         `Appeal ${decision}`,
         `Your appeal ${req.params.id} was ${decision}. ${notes.trim()}`,
         now
-      );
-      const linkedAccount = db.prepare("SELECT discord_id FROM users WHERE id = ?").get(appeal.user_id) as
+      ));
+      const linkedAccount = (await db.prepare("SELECT discord_id FROM users WHERE id = ?").get(appeal.user_id)) as
         | { discord_id: string | null }
         | undefined;
       if (linkedAccount?.discord_id) {
-        enqueueBotEvent("appeal_decision", {
+        (await enqueueBotEvent("appeal_decision", {
           discordId: linkedAccount.discord_id,
           appealId: req.params.id,
           decision,
-        });
+        }));
       }
-      recordAudit(`appeal.${decision}`, reviewerUserId, appeal.user_id, {
+      (await recordAudit(`appeal.${decision}`, reviewerUserId, appeal.user_id, {
         appealId: req.params.id,
         restrictionId: appeal.restriction_id,
         notes: notes.trim(),
-      });
+      }));
     });
     try {
-      review();
+      (await review());
     } catch {
       return res.status(409).json({ error: "Appeal could not be updated; refresh and review its current status." });
     }

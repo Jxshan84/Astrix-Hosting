@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { PlanLimits } from "./planService.js";
+import { isolatedRuntime, isolationArgs, withWorkloadLock } from "./workloadPolicy.js";
+import { assertWorkspaceMayStart, removeWorkload } from "./workload.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -27,6 +29,7 @@ export const DOCKER_RUNTIMES = [
 export type DockerRuntimeId = (typeof DOCKER_RUNTIMES)[number]["id"];
 
 export async function checkDockerConnection() {
+  if (process.env.ASTRIX_HOSTING_DISABLED === "1") throw new Error("Bot hosting infrastructure is disabled.");
   const { stdout } = await execFileAsync("docker", [
     "info",
     "--format",
@@ -66,6 +69,7 @@ export async function createServer(
       "create",
       "--name",
       name,
+      ...(isolatedRuntime() ? isolationArgs("none") : []),
       "--memory",
       `${limits.memoryMb}m`,
       "--cpus",
@@ -97,24 +101,34 @@ export async function createServer(
 
 export async function startServer(serverId: string) {
   const name = `${PREFIX}-${safeName(serverId)}`;
-  await execFileAsync("docker", ["start", name]);
-  return getServer(serverId);
+  return withWorkloadLock(serverId, async () => {
+    await assertWorkspaceMayStart(serverId);
+    await execFileAsync("docker", ["start", name]);
+    return getServer(serverId);
+  });
 }
 
 export async function stopServer(serverId: string) {
   const name = `${PREFIX}-${safeName(serverId)}`;
-  await execFileAsync("docker", ["stop", name]);
-  return getServer(serverId);
+  return withWorkloadLock(serverId, async () => {
+    await execFileAsync("docker", ["stop", name]);
+    return getServer(serverId);
+  });
 }
 
 export async function restartServer(serverId: string) {
   const name = `${PREFIX}-${safeName(serverId)}`;
-  await execFileAsync("docker", ["restart", name]);
-  return getServer(serverId);
+  return withWorkloadLock(serverId, async () => {
+    await assertWorkspaceMayStart(serverId);
+    await execFileAsync("docker", ["restart", name]);
+    return getServer(serverId);
+  });
 }
 
 export async function removeServer(serverId: string) {
   const name = `${PREFIX}-${safeName(serverId)}`;
+  return withWorkloadLock(serverId, async () => {
+  await removeWorkload(serverId);
   await execFileAsync("docker", ["rm", "-f", name]);
   const volume = `${DATA_PREFIX}-${safeName(serverId)}`;
   try {
@@ -126,6 +140,7 @@ export async function removeServer(serverId: string) {
     if (!/no such volume|volume .* not found/i.test(details)) throw error;
   }
   return { id: serverId, deleted: true };
+  });
 }
 
 export async function getServer(serverId: string) {

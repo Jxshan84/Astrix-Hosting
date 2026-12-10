@@ -44,11 +44,11 @@ function parseMemory(value: string) {
 
 async function checkOverload() {
   try {
-    const settings = db.prepare(`
+    const settings = (await db.prepare(`
       SELECT automation_enabled, overload_cpu_threshold,
              overload_memory_threshold, overload_required_strikes
       FROM security_settings WHERE id = 1
-    `).get() as {
+    `).get()) as {
       automation_enabled: number;
       overload_cpu_threshold: number;
       overload_memory_threshold: number;
@@ -111,11 +111,11 @@ async function checkOverload() {
       }
 
       try {
-        const owner = db.prepare(`
-          SELECT owner_user_id FROM servers WHERE container_name = ?
-        `).get(name) as { owner_user_id: number } | undefined;
+        const owner = (await db.prepare(`
+          SELECT owner_user_id FROM servers WHERE container_name = ? OR ('astrix-app-' || id) = ?
+        `).get(name, name)) as { owner_user_id: number } | undefined;
         const now = new Date().toISOString();
-        const incident = db.prepare(`
+        const incident = (await db.prepare(`
           INSERT INTO security_incidents
             (incident_type, actor_user_id, evidence_ref, action_taken, created_at)
           VALUES ('resource_overload', ?, ?, ?, ?)
@@ -126,13 +126,13 @@ async function checkOverload() {
             ? "server_stopped_after_sustained_overload"
             : "overload_stop_failed_owner_review",
           now
-        );
-        recordAudit(stopped ? "security.overload_stop" : "security.overload_stop_failed", null, owner?.owner_user_id ?? null, {
+        ));
+        (await recordAudit(stopped ? "security.overload_stop" : "security.overload_stop_failed", null, owner?.owner_user_id ?? null, {
           incidentId: Number(incident.lastInsertRowid),
           container: name,
           cpuPercent: cpu,
           memoryPercent: memory.percent,
-        });
+        }));
       } catch (error) {
         console.error(`[OVERLOAD] Failed to record incident for ${name}:`, error);
       }

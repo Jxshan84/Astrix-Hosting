@@ -39,10 +39,10 @@ type ServerRecord = {
   createdAt: string;
 };
 
-function getOwnedServer(req: AuthRequest, id: string): ServerRecord | null {
+ async function getOwnedServer(req: AuthRequest, id: string): Promise<ServerRecord | null> {
   if (!req.userId) return null;
 
-  const row = db
+  const row = (await db
     .prepare(`
       SELECT
         id,
@@ -54,7 +54,7 @@ function getOwnedServer(req: AuthRequest, id: string): ServerRecord | null {
       FROM servers
       WHERE id = ? AND owner_user_id = ?
     `)
-    .get(id, req.userId) as
+    .get(id, req.userId)) as
     | {
         id: string;
         owner_user_id: number;
@@ -93,7 +93,7 @@ function fileOperationError(res: Response, error: unknown) {
 }
 
 async function ownedRunningServer(req: AuthRequest, res: Response, provider: ServerProvider) {
-  const server = getOwnedServer(req, String(req.params.id));
+  const server = (await getOwnedServer(req, String(req.params.id)));
   if (!server) {
     res.status(404).json({ error: "Server not found." });
     return null;
@@ -114,13 +114,13 @@ router.get("/catalog", async (req: AuthRequest, res) => {
   if (!req.userId) return res.status(401).json({ error: "Authentication required." });
   const [providerStatus, planLimits] = await Promise.all([
     provider.checkConnection(),
-    Promise.resolve(getPlanLimits(req.userPlan)),
+    Promise.resolve((await getPlanLimits(req.userPlan))),
   ]);
-  const count = db.prepare(`
+  const count = (await db.prepare(`
     SELECT
       (SELECT COUNT(*) FROM servers WHERE owner_user_id = ?) +
       (SELECT COUNT(*) FROM server_allocations WHERE owner_user_id = ?) AS count
-  `).get(req.userId, req.userId) as { count: number };
+  `).get(req.userId, req.userId)) as { count: number };
   return res.json({
     provider: {
       id: provider.id,
@@ -143,7 +143,7 @@ router.get("/", async (req: AuthRequest, res) => {
   }
 
   try {
-    const rows = db
+    const rows = (await db
       .prepare(`
       SELECT
         id,
@@ -154,7 +154,7 @@ router.get("/", async (req: AuthRequest, res) => {
       WHERE owner_user_id = ?
       ORDER BY created_at DESC
     `)
-      .all(req.userId) as Array<{
+      .all(req.userId)) as Array<{
         id: string;
         name: string;
         type: string;
@@ -163,7 +163,7 @@ router.get("/", async (req: AuthRequest, res) => {
 
     const servers = await Promise.all(
       rows.map(async (server) => {
-        const docker = await provider.status(server.id);
+        const docker = process.env.ASTRIX_HOSTING_DISABLED === "1" ? {status:"unavailable"} : await provider.status(server.id);
         const stats =
           docker.status === "running" ? await provider.stats(server.id) : null;
 
@@ -239,10 +239,10 @@ router.post("/:id/files/folder", rateLimitUserAction("server_file_write"), async
     const path = req.body?.path;
     if (typeof path !== "string") return res.status(400).json({ error: "A relative folder path is required." });
     await provider.files.createDirectory(server.id, path);
-    recordAudit("server.file_directory_created", req.userId ?? null, null, {
+    (await recordAudit("server.file_directory_created", req.userId ?? null, null, {
       serverId: server.id,
       path,
-    });
+    }));
     return res.status(201).json({ success: true });
   } catch (error) {
     return fileOperationError(res, error);
@@ -267,12 +267,12 @@ router.post("/:id/files/file", rateLimitUserAction("server_file_write"), async (
       content,
       overwrite === true
     );
-    recordAudit("server.file_created_or_edited", req.userId ?? null, null, {
+    (await recordAudit("server.file_created_or_edited", req.userId ?? null, null, {
       serverId: server.id,
       path,
       byteLength: Buffer.byteLength(content, "utf8"),
       overwritten: overwrite === true,
-    });
+    }));
     return res.json({ success: true });
   } catch (error) {
     return fileOperationError(res, error);
@@ -299,13 +299,13 @@ router.post(
       }
       const overwrite = req.get("x-confirm-overwrite") === "true";
       await provider.files.writeFile(server.id, path, req.body, overwrite);
-      recordAudit("server.file_uploaded", req.userId ?? null, null, {
+      (await recordAudit("server.file_uploaded", req.userId ?? null, null, {
         serverId: server.id,
         path,
         byteLength: req.body.length,
         contentType,
         overwritten: overwrite,
-      });
+      }));
       return res.status(201).json({ success: true });
     } catch (error) {
       return fileOperationError(res, error);
@@ -326,12 +326,12 @@ router.patch("/:id/files/move", rateLimitUserAction("server_file_write"), async 
       return res.status(400).json({ error: "A source and destination relative path are required." });
     }
     await provider.files.renamePath(server.id, fromPath, toPath, overwrite === true);
-    recordAudit("server.file_moved", req.userId ?? null, null, {
+    (await recordAudit("server.file_moved", req.userId ?? null, null, {
       serverId: server.id,
       fromPath,
       toPath,
       overwritten: overwrite === true,
-    });
+    }));
     return res.json({ success: true });
   } catch (error) {
     return fileOperationError(res, error);
@@ -346,10 +346,10 @@ router.delete("/:id/files", rateLimitUserAction("server_file_write"), async (req
       return res.status(400).json({ error: "Confirm deletion and provide a relative file path." });
     }
     await provider.files.deletePath(server.id, req.query.path);
-    recordAudit("server.file_deleted", req.userId ?? null, null, {
+    (await recordAudit("server.file_deleted", req.userId ?? null, null, {
       serverId: server.id,
       path: req.query.path,
-    });
+    }));
     return res.json({ success: true });
   } catch (error) {
     return fileOperationError(res, error);
@@ -396,44 +396,44 @@ router.post("/", rateLimitUserAction("server_create"), async (req: AuthRequest, 
     const hostMemoryLimitMb = Math.floor(providerStatus.hostMemoryBytes / (1024 * 1024) * 0.8);
 
     const id = crypto.randomUUID();
-    const reserve = db.transaction(() => {
-      const planLimits = getPlanLimits(req.userPlan);
-      const count = db.prepare(`
+    const reserve = (await db.transaction( async () => {
+      const planLimits = (await getPlanLimits(req.userPlan));
+      const count = (await db.prepare(`
         SELECT
           (SELECT COUNT(*) FROM servers WHERE owner_user_id = ?) +
           (SELECT COUNT(*) FROM server_allocations WHERE owner_user_id = ?) AS count
-      `).get(ownerUserId, ownerUserId) as { count: number };
+      `).get(ownerUserId, ownerUserId)) as { count: number };
       if (count.count >= planLimits.maxServers) {
         throw new Error("PLAN_LIMIT");
       }
-      const allocated = db.prepare(`
+      const allocated = (await db.prepare(`
         SELECT
           COALESCE((SELECT SUM(allocated_memory_mb) FROM servers), 0) +
             COALESCE((SELECT SUM(memory_mb) FROM server_allocations), 0) AS memory_mb,
           COALESCE((SELECT SUM(allocated_cpu_cores) FROM servers), 0) +
             COALESCE((SELECT SUM(cpu_cores) FROM server_allocations), 0) AS cpu_cores
-      `).get() as { memory_mb: number; cpu_cores: number };
+      `).get()) as { memory_mb: number; cpu_cores: number };
       if (
         allocated.memory_mb + planLimits.memoryMb > hostMemoryLimitMb ||
         allocated.cpu_cores + planLimits.cpuCores > hostCpuLimit
       ) {
         throw new Error("HOST_CAPACITY");
       }
-      db.prepare(`
+      (await db.prepare(`
         INSERT INTO server_allocations
           (server_id, owner_user_id, created_at, memory_mb, cpu_cores)
         VALUES (?, ?, ?, ?, ?)
-      `).run(id, ownerUserId, new Date().toISOString(), planLimits.memoryMb, planLimits.cpuCores);
+      `).run(id, ownerUserId, new Date().toISOString(), planLimits.memoryMb, planLimits.cpuCores));
       return planLimits;
-    }).immediate();
+    }).immediate());
 
     let docker: Awaited<ReturnType<typeof provider.create>> | undefined;
     try {
       docker = await provider.create(id, type, reserve);
       const createdContainer = docker;
       const createdAt = new Date().toISOString();
-      const save = db.transaction(() => {
-        db.prepare(`
+      const save = db.transaction( async () => {
+        (await db.prepare(`
           INSERT INTO servers (
             id, owner_user_id, name, type, container_name, created_at,
             allocated_memory_mb, allocated_cpu_cores
@@ -447,16 +447,16 @@ router.post("/", rateLimitUserAction("server_create"), async (req: AuthRequest, 
           createdAt,
           reserve.memoryMb,
           reserve.cpuCores
-        );
-        db.prepare("DELETE FROM server_allocations WHERE server_id = ?").run(id);
-        recordAudit("server.created", ownerUserId, null, {
+        ));
+        (await db.prepare("DELETE FROM server_allocations WHERE server_id = ?").run(id));
+        (await recordAudit("server.created", ownerUserId, null, {
           serverId: id,
           runtime: type,
           planMemoryMb: reserve.memoryMb,
           planCpuCores: reserve.cpuCores,
-        });
+        }));
       });
-      save();
+      (await save());
 
       return res.status(201).json({
         server: { id, name, type, createdAt },
@@ -479,15 +479,15 @@ router.post("/", rateLimitUserAction("server_create"), async (req: AuthRequest, 
         }
       }
       if (resourceConfirmedMissing) {
-        db.prepare("DELETE FROM server_allocations WHERE server_id = ?").run(id);
+        (await db.prepare("DELETE FROM server_allocations WHERE server_id = ?").run(id));
       } else {
-        recordAudit("server.allocation_retained_after_failure", ownerUserId, null, {
+        (await recordAudit("server.allocation_retained_after_failure", ownerUserId, null, {
           serverId: id,
           reason: "provider_resource_not_confirmed_missing",
-        });
+        }));
       }
       if (error instanceof Error && error.message === "PLAN_LIMIT") {
-        const planLimits = getPlanLimits(req.userPlan);
+        const planLimits = (await getPlanLimits(req.userPlan));
         return res.status(403).json({
           error: `Your plan allows up to ${planLimits.maxServers} server${planLimits.maxServers === 1 ? "" : "s"}.`,
         });
@@ -502,7 +502,7 @@ router.post("/", rateLimitUserAction("server_create"), async (req: AuthRequest, 
     }
   } catch (error) {
     if (error instanceof Error && error.message === "PLAN_LIMIT") {
-      const planLimits = getPlanLimits(req.userPlan);
+      const planLimits = (await getPlanLimits(req.userPlan));
       return res.status(403).json({
         error: `Your plan allows up to ${planLimits.maxServers} server${planLimits.maxServers === 1 ? "" : "s"}.`,
       });
@@ -519,7 +519,7 @@ router.post("/", rateLimitUserAction("server_create"), async (req: AuthRequest, 
 
 router.get("/:id", async (req: AuthRequest, res) => {
   try {
-    const server = getOwnedServer(req, String(req.params.id));
+    const server = (await getOwnedServer(req, String(req.params.id)));
 
     if (!server) {
       return res.status(404).json({ error: "Server not found." });
@@ -547,14 +547,14 @@ router.get("/:id", async (req: AuthRequest, res) => {
 
 router.post("/:id/start", rateLimitUserAction("server_lifecycle"), async (req: AuthRequest, res) => {
   try {
-    const server = getOwnedServer(req, String(req.params.id));
+    const server = (await getOwnedServer(req, String(req.params.id)));
 
     if (!server) {
       return res.status(404).json({ error: "Server not found." });
     }
 
     const result = await provider.start(server.id);
-    recordAudit("server.started", req.userId ?? null, null, { serverId: server.id });
+    (await recordAudit("server.started", req.userId ?? null, null, { serverId: server.id }));
     res.json(result);
   } catch (error) {
     console.error(error);
@@ -564,14 +564,14 @@ router.post("/:id/start", rateLimitUserAction("server_lifecycle"), async (req: A
 
 router.post("/:id/stop", rateLimitUserAction("server_lifecycle"), async (req: AuthRequest, res) => {
   try {
-    const server = getOwnedServer(req, String(req.params.id));
+    const server = (await getOwnedServer(req, String(req.params.id)));
 
     if (!server) {
       return res.status(404).json({ error: "Server not found." });
     }
 
     const result = await provider.stop(server.id);
-    recordAudit("server.stopped", req.userId ?? null, null, { serverId: server.id });
+    (await recordAudit("server.stopped", req.userId ?? null, null, { serverId: server.id }));
     res.json(result);
   } catch (error) {
     console.error(error);
@@ -581,14 +581,14 @@ router.post("/:id/stop", rateLimitUserAction("server_lifecycle"), async (req: Au
 
 router.post("/:id/restart", rateLimitUserAction("server_lifecycle"), async (req: AuthRequest, res) => {
   try {
-    const server = getOwnedServer(req, String(req.params.id));
+    const server = (await getOwnedServer(req, String(req.params.id)));
 
     if (!server) {
       return res.status(404).json({ error: "Server not found." });
     }
 
     const result = await provider.restart(server.id);
-    recordAudit("server.restarted", req.userId ?? null, null, { serverId: server.id });
+    (await recordAudit("server.restarted", req.userId ?? null, null, { serverId: server.id }));
     res.json(result);
   } catch (error) {
     console.error(error);
@@ -598,7 +598,7 @@ router.post("/:id/restart", rateLimitUserAction("server_lifecycle"), async (req:
 
 router.get("/:id/stats", async (req: AuthRequest, res) => {
   try {
-    const server = getOwnedServer(req, String(req.params.id));
+    const server = (await getOwnedServer(req, String(req.params.id)));
 
     if (!server) {
       return res.status(404).json({ error: "Server not found." });
@@ -620,7 +620,7 @@ router.get("/:id/stats", async (req: AuthRequest, res) => {
 
 router.get("/:id/logs", async (req: AuthRequest, res) => {
   try {
-    const server = getOwnedServer(req, String(req.params.id));
+    const server = (await getOwnedServer(req, String(req.params.id)));
 
     if (!server) {
       return res.status(404).json({ error: "Server not found." });
@@ -637,7 +637,7 @@ router.get("/:id/logs", async (req: AuthRequest, res) => {
 
 router.delete("/:id", rateLimitUserAction("server_lifecycle"), async (req: AuthRequest, res) => {
   try {
-    const server = getOwnedServer(req, String(req.params.id));
+    const server = (await getOwnedServer(req, String(req.params.id)));
 
     if (!server) {
       return res.status(404).json({ error: "Server not found." });
@@ -645,12 +645,12 @@ router.delete("/:id", rateLimitUserAction("server_lifecycle"), async (req: AuthR
 
     await provider.remove(server.id);
 
-    db.prepare(`
+    (await db.prepare(`
       DELETE FROM servers
       WHERE id = ? AND owner_user_id = ?
-    `).run(server.id, req.userId);
+    `).run(server.id, req.userId));
 
-    recordAudit("server.deleted", req.userId ?? null, null, { serverId: server.id });
+    (await recordAudit("server.deleted", req.userId ?? null, null, { serverId: server.id }));
     res.json({ success: true });
   } catch (error) {
     console.error(error);
